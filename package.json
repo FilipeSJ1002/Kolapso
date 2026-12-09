@@ -1,0 +1,27 @@
+{
+  "name": "kolapso",
+  "version": "1.0.0",
+  "description": "Jogo de voxels no navegador: super-heróis destruindo a cidade, tiro em primeira pessoa e destruição",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "tsc -p ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "n8ao": "^2.1.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "type": "module",
+  "private": true
+}

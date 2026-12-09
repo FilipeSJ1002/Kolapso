@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d10">
+<title>Kolapso</title>
+<meta name="claude:search" content="Kolapso é um jogo de voxels no navegador: super-heróis brigando no meio da cidade, tiro em primeira pessoa numa cidade em ruínas à noite, contra bots ou online com amigos, e destruição em mapas de cubinhos. O menu em vidro fosco leva ao Combate, à Destruição com marreta, bombas, canhão e fogo, ao Arsenal de armas e ao Vestiário do soldado. Tudo é feito de voxels e pode ser quebrado.">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" hidden>
+  <div class="tl"><div class="score"><b id="count">0</b><span class="caps">Destruídos</span></div></div>
+  <div class="tr">
+    <button class="hbtn glass" id="pauseBtn" aria-label="Pausar" data-ico="pause" hidden></button>
+    <div id="chal" class="chal glass">
+      <button class="chh" id="chHead" title="Desafio do dia (J)"><span class="caps">Desafio do dia</span><span id="chStreak" class="streak" hidden></span><span id="chSum" class="sum">0/3</span><span data-ico="down"></span></button>
+      <ol id="chList"></ol>
+      <p id="chDone" class="chdone" hidden>Completo. Amanhã tem outro.</p>
+    </div>
+  </div>
+  <div id="cross"></div>
+  <div class="bottom">
+    <div class="toolname" id="toolLabel"><b id="toolName">Marreta</b><span id="toolHint"></span></div>
+    <div class="bar glass" id="bar"></div>
+    <div class="sizes"><span class="caps">Tamanho</span><button class="szb glass" id="szMinus" aria-label="diminuir">−</button><span class="pips" id="sizePips"></span><button class="szb glass" id="szPlus" aria-label="aumentar">+</button><span class="keys"><kbd>Q</kbd><kbd>E</kbd></span><span id="bag" class="bag"></span></div>
+  </div>
+  <div id="touch" hidden>
+    <div id="stick" class="glass" aria-label="andar"><i></i></div>
+    <div class="tpad">
+      <button class="tb glass" id="tUp" aria-label="subir" data-ico="up"></button>
+      <button class="tb glass" id="tDown" aria-label="descer" data-ico="down"></button>
+      <button class="tb glass alt" id="tAlt" aria-label="ação secundária" data-ico="swap"></button>
+      <button class="tb use" id="tUse" aria-label="usar a ferramenta" data-ico="target"></button>
+    </div>
+  </div>
+  <div id="rewind" hidden aria-live="polite"><i class="rwlines"></i><div class="rwbox glass"><svg class="rwico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6L3 12l8 6zM21 6l-8 6 8 6z"/></svg><span class="caps">Rebobinando</span><span class="rwtrack"><i id="rwFill"></i></span></div></div>
+  <div id="toast" class="glass"></div>
+  <div id="medal" class="glass" aria-live="polite"><span data-ico="trophy"></span><div><small class="caps" id="medalKick">Conquista</small><b id="medalName"></b><span id="medalDesc"></span></div></div>
+</div>
+
+<div id="menu" class="msheet menu loading">
+  <aside class="mside">
+    <div data-brand></div>
+    <nav class="mcol"></nav>
+    <div class="mload"><span id="loadMsg">Preparando…</span><span class="mtrack"><i id="loadFill"></i></span></div>
+    <footer class="mfoot"><span class="caps">Prévia · v0.21</span><span class="mkeys" id="mKeys"></span></footer>
+  </aside>
+  <div class="spinhint" id="spinHint" hidden><span data-ico="spin"></span><span class="caps">Arraste para girar</span></div>
+</div>
+
+<div id="pause" class="msheet" hidden>
+  <aside class="mside">
+    <div data-brand="sm"></div>
+    <nav class="mcol">
+      <p class="mk caps" id="pKick">Pausado</p>
+      <h2 class="mt" id="pTitle">Ilha</h2>
+      <p class="msub" id="pSub">Destruição</p>
+      <button class="mb" id="resume">Continuar</button>
+      <button class="mb sm" id="pRebuild">Rebobinar o mapa</button>
+      <button class="mb sm" id="pNew" hidden>Ilha nova</button>
+      <button class="mb sm" id="pHelp">Controles</button>
+      <button class="mb sm" id="pAchs">Conquistas</button>
+      <button class="mb sm" id="pOpts">Opções</button>
+      <button class="mb sm" id="pMenu">Sair para o menu</button>
+    </nav>
+    <footer class="mfoot"><span class="caps" id="pFoot"></span><span class="mkeys"><span><kbd>Esc</kbd>Continuar</span></span></footer>
+  </aside>
+</div>
+
+<div id="cpause" class="msheet" hidden>
+  <aside class="mside">
+    <div data-brand="sm"></div>
+    <nav class="mcol">
+      <p class="mk caps" id="cpKick">Pausado</p>
+      <h2 class="mt" id="cpTitle">Cidade em ruínas</h2>
+      <p class="msub" id="cpSub"></p>
+      <div class="kgrid two" id="cpKeys" hidden></div>
+      <button class="mb" id="cresume">Continuar</button>
+      <button class="mb sm" id="chelp">Controles</button>
+      <button class="mb sm" id="copts">Opções</button>
+      <button class="mb sm" id="cleave">Sair para o menu</button>
+    </nav>
+    <footer class="mfoot"><span class="caps" id="cpFoot"></span><span class="mkeys"><span><kbd>Clique</kbd>Voltar ao jogo</span></span></footer>
+  </aside>
+</div>
+
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

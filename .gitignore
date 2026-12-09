@@ -1,0 +1,5 @@
+node_modules/
+dist/
+offline/
+*.zip
+.DS_Store

@@ -1,0 +1,841 @@
+// Um herói do modo Titãs: corpo de voxels (com sangue e membros que caem), física de quem voa e atravessa
+// paredes, socos com investida, golpe carregado e os poderes de cada um.
+import * as THREE from 'three';
+import type { Game } from '../game';
+import { Body, PT, P } from '../fps/body';
+import { Ragdoll } from '../fps/rig';
+import { HeroPose, type PoseIn } from './pose';
+import type { HeroDef } from './heroes';
+import { carve, dominant } from '../destroy';
+import { raycast } from '../raycast';
+import { SX, SZ, DY, DZ } from '../config';
+import { GLASSY, KIND, K_BEDROCK } from '../materials';
+
+export interface HeroIn {
+  mx: number; mz: number; up: boolean; down: boolean; boost: boolean;
+  punch: boolean; power: boolean;
+  /** bordas (valem um quadro) */
+  jump: boolean; special: boolean; dash: boolean; fly: boolean;
+}
+export const blankIn = (): HeroIn => ({ mx: 0, mz: 0, up: false, down: false, boost: false, punch: false, power: false, jump: false, special: false, dash: false, fly: false });
+
+/** O que o herói pede da arena (efeitos, projéteis, placar). */
+export interface Arena {
+  g: Game; heroes: Hero[];
+  hitStop(t: number): void;
+  ring(x: number, y: number, z: number, r: number, color: number, life?: number): void;
+  streak(a: THREE.Vector3, b: THREE.Vector3, color: number, w?: number): void;
+  fireball(o: THREE.Vector3, d: THREE.Vector3, owner: Hero): void;
+  rock(b: unknown, owner: Hero): void;
+  bolt(x: number, z: number, owner: Hero): void;
+  ko(v: Hero, by: Hero | null): void;
+  /** todo dano passa por aqui (no online, cada um é dono da própria vida) */
+  hit(v: Hero, by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string): void;
+  shake(k: number, x: number, y: number, z: number): void;
+  dist(x: number, y: number, z: number): number;
+}
+
+/** Altura do quadril acima da sola (em tamanho 1). */
+export const FEET = 3.25;
+const HEAD_UP = 2.75;
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _a2 = new THREE.Vector3();
+const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const angTo = (a: number, b: number, d: number) => { let x = b - a; while (x > Math.PI) x -= Math.PI * 2; while (x < -Math.PI) x += Math.PI * 2; return a + clamp(x, -d, d); };
+
+let NEXT = 1;
+
+export class Hero {
+  id = NEXT++;
+  body: Body;
+  pose = new HeroPose();
+  sc: number; hw: number; rad: number; mass: number;
+  pos = new THREE.Vector3(); vel = new THREE.Vector3(); quat = new THREE.Quaternion();
+  yaw = 0; pitch = 0; faceYaw = 0; tilt = 0;
+  /** ponto mirado (jogador: o que está sob a mira; bot: o alvo) */
+  aimAt: THREE.Vector3 | null = null;
+  grounded = false; flying = false;
+  vigor: number; maxVigor: number; lives: number;
+  alive = true; deadT = 0; ragdoll: Ragdoll | null = null;
+  /** arremessado (girando, atravessando o que tiver na frente) */
+  launched = false; launchT = 0;
+  stun = 0; hurtT = 9; shield = 0;
+  /** online: herói de outro jogador (marionete), id na rede, quem derrubou em cada queda, poderes usados */
+  remote = false; netId = ''; deathsBy: string[] = []; uses = [0, 0, 0];
+  lastBy: Hero | null = null;
+  kills = 0; deaths = 0;
+  in: HeroIn = blankIn();
+  private wasPunch = false;
+  // ---- golpes ----
+  punchT = -1; punchSide = 1; punchKind = 0; combo = 0; comboT = 0; charge = 0; holdT = 0; struck = false; chargeUsed = 0;
+  private lungeT = 0; private lunge: Hero | null = null;
+  cdPower = 0; cdSpecial = 0; cdDash = 0;
+  /** energia do raio dos olhos (0..1) */
+  energy = 1;
+  beam = false; beamO = new THREE.Vector3(); beamE = new THREE.Vector3(); beamHero = false;
+  private beamTick = 0; private carveTick = 0;
+  stompT = -1; throwT = -1; clapT = -1; dashT = -1;
+  dashDir = new THREE.Vector3();
+  private dashHit = new Set<number>();
+  private rockB: any = null;
+  private boomed = false;
+  private stepCool = 0;
+  landV = 0;
+  /** último estrago em paredes (para o som e a tremida) */
+  plowed = 0;
+
+  constructor(public a: Arena, public def: HeroDef, public team: number, public name: string, public isPlayer = false) {
+    this.sc = def.scale;
+    this.hw = 0.72 * this.sc; this.rad = 0.95 * this.sc;
+    this.mass = this.sc * this.sc * def.heft;
+    this.body = new Body(def.look, team);
+    this.body.tough = true;
+    this.body.scale = this.sc;
+    this.body.bandGlow = 0.9;
+    this.body.eyeGlow = 0.5;
+    this.body.remeshBudget = 4;
+    this.maxVigor = this.vigor = def.vigor;
+    this.lives = 3;
+    a.g.render.scene.add(this.body.group);
+  }
+
+  get g() { return this.a.g; }
+  get feet() { return this.pos.y - (this.flying || this.launched ? 1.6 : FEET) * this.sc; }
+  get top() { return this.pos.y + (this.flying || this.launched ? 1.6 : HEAD_UP) * this.sc; }
+  get chest() { return _a.set(this.pos.x, this.pos.y + (this.flying ? 0 : 1.2 * this.sc), this.pos.z); }
+  get low() { return 1 - Math.max(0, this.vigor) / this.maxVigor; }
+
+  aimDir(out: THREE.Vector3, from?: THREE.Vector3) {
+    if (this.aimAt && from) { out.subVectors(this.aimAt, from); const l = out.length(); if (l > 0.5) return out.multiplyScalar(1 / l); }
+    return out.set(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
+  }
+
+  /** Eixo do corpo (pés → cabeça) no mundo, para acertos. */
+  axis(a: THREE.Vector3, b: THREE.Vector3) {
+    const p = this.body.pts;
+    a.set((p[P.ANKL * 3] + p[P.ANKR * 3]) / 2, (p[P.ANKL * 3 + 1] + p[P.ANKR * 3 + 1]) / 2, (p[P.ANKL * 3 + 2] + p[P.ANKR * 3 + 2]) / 2);
+    b.set(p[P.HEAD * 3], p[P.HEAD * 3 + 1], p[P.HEAD * 3 + 2]);
+  }
+  /** Ponto do eixo do corpo mais perto de q. */
+  closest(q: THREE.Vector3, out: THREE.Vector3) {
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    this.axis(a, b);
+    const ab = b.sub(a), t = clamp(_v.subVectors(q, a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
+    return out.copy(a).addScaledVector(ab, t);
+  }
+  enemies() { return this.a.heroes.filter((h) => h !== this && h.alive && (h.team !== this.team || this.team < 0)); }
+
+  spawn(x: number, y: number, z: number, yaw: number) {
+    this.pos.set(x, y, z); this.vel.set(0, 0, 0);
+    this.yaw = this.faceYaw = yaw; this.pitch = 0; this.tilt = 0;
+    this.alive = true; this.ragdoll = null; this.deadT = 0;
+    this.vigor = this.maxVigor;
+    this.body.revive();
+    this.body.group.visible = true;
+    this.launched = false; this.stun = 0; this.hurtT = 9; this.shield = 2.5;
+    this.flying = false; this.grounded = false;
+    this.punchT = -1; this.charge = 0; this.beam = false; this.stompT = this.throwT = this.clapT = this.dashT = -1;
+    this.energy = 1; this.cdPower = this.cdSpecial = this.cdDash = 0;
+    this.rockB = null;
+    this.orient(1);
+    this.poseUpdate(1 / 60);
+  }
+
+  // ================= colisão =================
+  blocked(x: number, y: number, z: number) {
+    const w = this.g.world, hw = this.hw, sc = this.sc;
+    const fl = this.flying || this.launched;
+    const y0 = Math.floor(y - (fl ? 1.6 : FEET) * sc + 1e-3), y1 = Math.floor(y + (fl ? 1.6 : HEAD_UP) * sc - 1e-3);
+    const x0 = Math.floor(x - hw), x1 = Math.floor(x + hw - 1e-4), z0 = Math.floor(z - hw), z1 = Math.floor(z + hw - 1e-4);
+    for (let yy = Math.max(0, y0); yy <= y1; yy++) for (let zz = z0; zz <= z1; zz++) for (let xx = x0; xx <= x1; xx++) if (w.solid(xx, yy, zz)) return true;
+    return y0 < 0;
+  }
+
+  /** Atravessa o que estiver na frente (cacos voam no sentido do movimento). */
+  private plow(sp: number) {
+    const v = this.vel, sc = this.sc, g = this.g;
+    const dx = v.x / sp, dy = v.y / sp, dz = v.z / sp;
+    const fl = this.flying || this.launched;
+    const feet = this.feet;
+    const r = 1.5 * sc + Math.min(1.6, sp * 0.02);
+    const ys = fl ? [this.pos.y] : sc > 2 ? [feet + 0.22 * 6 * sc, feet + 0.5 * 6 * sc, feet + 0.8 * 6 * sc] : [feet + 1.6 * sc, feet + 4.2 * sc];
+    let total = 0;
+    let res: ReturnType<typeof carve> | null = null;
+    const ahead = this.hw + r * 0.45;
+    // perto do chão, não cava o chão (só quem cai de cima abre cratera)
+    const yMin = this.grounded || (!fl && dy > -0.5) ? feet + 0.6 : undefined;
+    for (const y of ys) {
+      const cx = this.pos.x + dx * ahead, cy = y + (fl ? dy * ahead : 0), cz = this.pos.z + dz * ahead;
+      if (!this.anySolid(cx, cy, cz, r)) continue;
+      res = carve(g, cx, cy, cz, r, { speed: 5 + sp * 0.25, push: [v.x * 0.35, Math.abs(v.y) * 0.1 + 2, v.z * 0.35], noise: 0.35, pChance: 0.5, maxP: 160 * sc, dust: 4, yMin, filter: (m) => KIND[m] !== K_BEDROCK });
+      total += res.count;
+    }
+    if (!total || !res) return;
+    g.stats.destroyed += total;
+    this.plowed += total;
+    const d = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
+    if (this.stepCool <= 0 || total > 40) { g.sfx.hit(dominant(res), Math.min(1.3, 0.35 + total / 70), d); this.stepCool = 0.08; }
+    if (total > 30) this.a.shake(Math.min(0.5, total / 400), this.pos.x, this.pos.y, this.pos.z);
+    const k = total * 0.0032 / this.mass;
+    v.multiplyScalar(Math.max(this.launched ? 0.75 : 0.6, 1 - k));
+    if (this.launched) this.hurtWall(total);
+  }
+  private anySolid(cx: number, cy: number, cz: number, r: number) {
+    const w = this.g.world;
+    for (let y = Math.floor(cy - r); y <= cy + r; y += 1) for (let z = Math.floor(cz - r); z <= cz + r; z += 1) for (let x = Math.floor(cx - r); x <= cx + r; x += 1) if (w.solid(x, y, z)) return true;
+    return false;
+  }
+  private hurtWall(n: number) {
+    if (this.remote) return;
+    // atravessar prédio arremessado machuca um pouco (sem matar)
+    this.vigor = Math.max(1, this.vigor - n * 0.025);
+  }
+
+  private move(dt: number) {
+    const v = this.vel, p = this.pos;
+    const sp = v.length();
+    const thr = this.launched ? 12 : this.dashT >= 0 ? 10 : this.def.plow > 0 ? this.def.plow : 1.5;
+    if (sp > thr) this.plow(sp);
+    const steps = Math.min(14, Math.max(1, Math.ceil(v.length() * dt / 0.4)));
+    const h = dt / steps;
+    const sc = this.sc, F = (this.flying || this.launched ? 1.6 : FEET) * sc;
+    const stepH = Math.max(1.05, 0.62 * sc);
+    this.landV = 0;
+    let ground = false;
+    for (let s = 0; s < steps; s++) {
+      // Y
+      const ny = p.y + v.y * h;
+      if (!this.blocked(p.x, ny, p.z)) p.y = ny;
+      else if (v.y < 0) {
+        const top = Math.floor(ny - F + 1e-3) + 1;
+        if (!this.blocked(p.x, top + F, p.z) && top + F <= p.y + 0.01) p.y = top + F;
+        this.landV = Math.max(this.landV, -v.y);
+        v.y = 0; ground = true;
+      } else v.y = Math.min(0, v.y);
+      // X e Z
+      for (let ax = 0; ax < 2; ax++) {
+        const d = (ax ? v.z : v.x) * h;
+        if (!d) continue;
+        const nx = ax ? p.x : p.x + d, nz = ax ? p.z + d : p.z;
+        if (!this.blocked(nx, p.y, nz)) { p.x = nx; p.z = nz; continue; }
+        if ((this.grounded || ground) && !this.flying) {
+          let up = 0;
+          for (let k = 1; k <= Math.ceil(stepH); k++) if (!this.blocked(nx, Math.floor(p.y - F) + k + F, nz)) { up = Math.floor(p.y - F) + k + F; break; }
+          if (up && !this.blocked(p.x, up, p.z)) { p.y = up; p.x = nx; p.z = nz; continue; }
+        }
+        if (ax) v.z *= this.launched ? -0.25 : 0; else v.x *= this.launched ? -0.25 : 0;
+      }
+    }
+    // dentro de algo (cresceu, desceu do voo): sobe até caber
+    if (this.blocked(p.x, p.y, p.z)) { for (let k = 0; k < 8 * sc && this.blocked(p.x, p.y, p.z); k++) p.y += 0.5; }
+    this.grounded = ground || (v.y <= 0 && this.blocked(p.x, p.y - 0.08, p.z));
+    // limites do mapa
+    const m = this.hw + 1;
+    if (p.x < m) { p.x = m; v.x = Math.abs(v.x) * 0.3; } if (p.x > SX - m) { p.x = SX - m; v.x = -Math.abs(v.x) * 0.3; }
+    if (p.z < m) { p.z = m; v.z = Math.abs(v.z) * 0.3; } if (p.z > SZ - m) { p.z = SZ - m; v.z = -Math.abs(v.z) * 0.3; }
+    if (p.y > 240) { p.y = 240; v.y = Math.min(0, v.y); }
+  }
+
+  // ================= quadro =================
+  update(dt: number) {
+    this.stepCool -= dt;
+    if (!this.alive) { this.deadUpdate(dt); return; }
+    const d = this.def, I = this.in, sc = this.sc;
+    this.cdPower -= dt; this.cdSpecial -= dt; this.cdDash -= dt; this.comboT -= dt; this.stun -= dt; this.shield -= dt;
+    this.hurtT += dt;
+    // fôlego de herói: longe da briga, o corpo se refaz
+    if (this.hurtT > 4) {
+      this.vigor = Math.min(this.maxVigor, this.vigor + this.maxVigor * 0.04 * dt);
+      this.body.heal(dt, 22);
+      this.body.blood = Math.min(1, this.body.blood + dt * 0.05);
+    }
+    this.body.blood = Math.max(0.3, this.body.blood);
+    const free = !this.launched && this.stun <= 0;
+    // ---- voo, pulo ----
+    if (free) {
+      if (d.fly && (I.fly || (I.jump && !this.grounded))) { this.flying = !this.flying || I.jump; if (this.flying) this.vel.y = Math.max(this.vel.y, 4); }
+      else if (I.jump && this.grounded) { this.vel.y = d.jump; this.grounded = false; }
+      if (this.flying && I.down && this.grounded) this.flying = false;
+    }
+    // ---- vontade de andar ----
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const busy = this.stompT >= 0 || this.throwT >= 0 || (this.clapT >= 0 && this.clapT < 0.6);
+    const mx = free && !busy ? I.mx : 0, mz = free && !busy ? I.mz : 0;
+    const v = this.vel;
+    if (this.launched) {
+      this.launchT += dt;
+      v.y -= 32 * dt;
+      v.multiplyScalar(Math.exp(-dt * 0.35));
+      const s = v.length();
+      if ((this.grounded && s < 14) || (this.launchT > 0.7 && s < 16) || this.launchT > 3) {
+        this.launched = false;
+        if (d.fly && !this.grounded) this.flying = true;
+      }
+    } else if (this.dashT >= 0) {
+      this.dashUpdate(dt);
+    } else if (this.flying) {
+      const boost = I.boost && (mz > 0 || mx !== 0);
+      const spd = boost ? d.boost : d.flySpd;
+      const ad = this.aimDir(_v);
+      const fx = ad.x * mz + cy * mx, fy = ad.y * mz + (I.up ? 1 : 0) - (I.down ? 1 : 0), fz = ad.z * mz - sy * mx;
+      const l = Math.hypot(fx, fy, fz);
+      _w.set(0, 0, 0);
+      if (l > 0.01) _w.set(fx / l * spd, fy / l * spd, fz / l * spd);
+      const acc = boost ? 2.4 : 4.5;
+      v.lerp(_w, 1 - Math.exp(-acc * dt));
+      if (this.grounded && v.y < 0) v.y = 0;
+      const s = v.length();
+      if (s > 60 && !this.boomed) { this.boomed = true; this.sonic(); }
+      if (s < 45) this.boomed = false;
+      if (boost && d.id === 'brasa' && Math.random() < 0.8) this.g.fx.fireTrail(this.pos.x - v.x * 0.03, this.pos.y, this.pos.z - v.z * 0.03, 1.2 + Math.random());
+    } else {
+      const run = I.boost && mz > 0;
+      const spd = run ? d.run : d.walk;
+      const l = Math.hypot(mx, mz);
+      const wx = l > 0 ? (-sy * mz + cy * mx) / l * spd : 0, wz = l > 0 ? (-cy * mz - sy * mx) / l * spd : 0;
+      const k = this.grounded ? (run && d.id === 'corisco' ? 5 : 11) : 2;
+      v.x += (wx - v.x) * (1 - Math.exp(-k * dt)); v.z += (wz - v.z) * (1 - Math.exp(-k * dt));
+      v.y -= 55 * dt;
+      if (d.id === 'corisco' && run && this.grounded && Math.random() < 0.5) this.a.streak(_a.set(this.pos.x, this.pos.y + 0.6, this.pos.z), _b.set(this.pos.x - v.x * 0.06, this.pos.y + 0.6 + (Math.random() - .5), this.pos.z - v.z * 0.06), 0x6fe8ff, 0.12);
+    }
+    // golpes e poderes
+    this.punchLogic(dt, free);
+    this.powers(dt, free);
+    this.move(dt);
+    this.landing();
+    this.orient(dt);
+    this.poseUpdate(dt);
+    this.body.update(dt, this.g);
+    // passos do gigante fazem tremer
+    if (this.pose.stepped && this.grounded) {
+      const dd = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
+      if (sc > 2) { this.g.sfx.thud(0.9, dd); this.a.shake(0.18, this.pos.x, this.pos.y, this.pos.z); const f = this.pose.foot[this.pose.phase % (Math.PI * 2) < Math.PI ? 1 : 0]; this.g.fx.dust(f.x, f.y, f.z, 0.6, 0.55, 0.5, 3, 3, 5); }
+      else this.g.sfx.step(1, dd, 0.6);
+    }
+  }
+
+  private landing() {
+    const lv = this.landV;
+    if (lv < 24 || !this.grounded) return;
+    const sc = this.sc, g = this.g;
+    const x = this.pos.x, y = this.feet, z = this.pos.z;
+    // cratera: quem cai de muito alto (ou foi arremessado) afunda o chão
+    const r = Math.min(4 + sc * 1.5, 0.6 * sc + lv * 0.035 * Math.sqrt(sc));
+    const res = carve(g, x, y, z, r, { speed: 8 + lv * 0.2, noise: 0.4, pChance: 0.5, maxP: 300, dust: 14, filter: (m) => KIND[m] !== K_BEDROCK });
+    g.stats.destroyed += res.count;
+    g.fx.dust(x, y + 1, z, 0.65, 0.6, 0.55, 8, r, 6 + r);
+    this.a.ring(x, y + 0.4, z, r * 3, 0xd8c8b0, 0.6);
+    const dd = this.a.dist(x, y, z);
+    g.sfx.quakeBoom(Math.min(1.2, lv / 60 * (0.6 + sc * 0.1)), dd);
+    this.a.shake(Math.min(0.9, lv / 90 * (0.5 + sc * 0.15)), x, y, z);
+    g.critters.blast(x, y, z, r * 2, lv * 0.5);
+    this.pos.y -= 0.01;
+    if (this.launched) this.hurtWall(res.count);
+    // quem está perto voa um pouco
+    if (sc > 2 || lv > 50) for (const e of this.enemies()) {
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
+      if (d < r * 3 && e.grounded) this.a.hit(e, this, 4, _v.set((e.pos.x - x) / (d + 0.1), 0.8, (e.pos.z - z) / (d + 0.1)).normalize(), 18 * (1 - d / (r * 3)) + 6, 0, e.pos, 'tremor');
+    }
+  }
+
+  private orient(dt: number) {
+    const v = this.vel;
+    if (this.launched) {
+      const s = v.length();
+      _v.set(v.z, 0, -v.x);
+      if (_v.lengthSq() < 1e-4) _v.set(1, 0, 0);
+      _q.setFromAxisAngle(_v.normalize(), -Math.min(14, s * 0.12) * dt);
+      this.quat.premultiply(_q);
+      return;
+    }
+    let fy = this.yaw, tilt = 0;
+    if (this.flying) {
+      const s = v.length(), hs = Math.hypot(v.x, v.z);
+      const k = smooth(9, 26, s) * (this.punchT >= 0 || this.beam || this.charge > 0 ? 0.25 : 1);
+      if (k > 0.01) {
+        const vy = Math.atan2(-v.x, -v.z);
+        let dd = vy - this.yaw; while (dd > Math.PI) dd -= Math.PI * 2; while (dd < -Math.PI) dd += Math.PI * 2;
+        fy = this.yaw + dd * k;
+        tilt = k * (Math.atan2(v.y, Math.max(0.01, hs)) - Math.PI / 2);
+      }
+    }
+    if (this.dashT >= 0 && this.def.id === 'corisco') fy = Math.atan2(-this.dashDir.x, -this.dashDir.z);
+    this.faceYaw = angTo(this.faceYaw, fy, dt * 14);
+    this.tilt += (tilt - this.tilt) * (1 - Math.exp(-dt * 7));
+    // saindo do giro: endireita aos poucos
+    _e.set(this.tilt, this.faceYaw, 0, 'YXZ');
+    _q.setFromEuler(_e);
+    this.quat.slerp(_q, Math.min(1, dt * 12));
+  }
+
+  private poseUpdate(dt: number) {
+    const v = this.vel;
+    const c = Math.cos(this.faceYaw), s = Math.sin(this.faceYaw);
+    const pi: PoseIn = {
+      pos: this.pos, quat: this.quat, scale: this.sc, dt,
+      lvx: v.x * c - v.z * s, lvz: v.x * s + v.z * c,
+      grounded: this.grounded && !this.flying, fly: this.flying && !this.launched ? 1 : 0, speed: v.length(),
+      punchSide: this.punchSide, punchT: this.punchT, punchKind: this.punchKind, charge: this.charge,
+      stomp: this.stompT, throwT: this.throwT, clap: this.clapT, beam: this.beam ? 1 : 0, tumble: this.launched ? 1 : 0,
+      dash: this.dashT >= 0 && this.def.id !== 'corisco' ? 1 : 0,
+      aimPitch: this.pitch, hurt: this.stun > 0 ? 1 : 0,
+    };
+    this.pose.update(this.body, pi);
+  }
+
+  // ================= socos =================
+  private punchLogic(dt: number, free: boolean) {
+    const I = this.in, d = this.def;
+    const pressed = I.punch && !this.wasPunch, released = !I.punch && this.wasPunch;
+    this.wasPunch = I.punch;
+    if (!free || this.beam || this.throwT >= 0 || this.stompT >= 0 || this.dashT >= 0) { this.charge = 0; this.holdT = 0; }
+    else if (d.id === 'corisco') {
+      // rajada de socos: segurar é socar sem parar
+      if (I.punch && (this.punchT < 0 || this.punchT > 0.55)) this.startPunch(this.combo >= 5 ? 1 : 0);
+    } else {
+      if (pressed && (this.punchT < 0 || this.punchT > 0.6)) { this.startPunch(this.combo >= 2 ? 1 : 0); this.holdT = 0; }
+      if (I.punch) {
+        this.holdT += dt;
+        if (this.holdT > 0.3 && this.punchT < 0) this.charge = Math.min(1, this.charge + dt / 1.1);
+      }
+      if (released) {
+        if (this.charge > 0.12) { this.chargeUsed = this.charge; this.startPunch(2); }
+        this.charge = 0; this.holdT = 0;
+      }
+    }
+    if (this.punchT < 0) return;
+    const dur = d.punchDur * (this.punchKind === 2 ? 1.5 : this.punchKind === 1 ? 1.25 : 1);
+    // investida até o alvo antes do impacto
+    const lu = this.lunge;
+    if (lu && !this.struck && this.punchT < 0.3) {
+      lu.closest(this.chest, _w);
+      const to = _w.sub(this.chest), dist = to.length();
+      const reach = this.reach() + lu.rad;
+      if (dist > reach * 0.85 && this.lungeT < (this.punchKind === 2 ? 0.6 : 0.32) && lu.alive) {
+        this.lungeT += dt;
+        const ls = (this.punchKind === 2 ? 70 : 42) * (this.sc > 2 ? 0.55 : 1);
+        this.vel.copy(to.multiplyScalar(ls / dist));
+        if (!this.def.fly) this.vel.y = Math.max(this.vel.y, -5);
+        this.yaw = Math.atan2(-to.x, -to.z);
+        this.punchT = Math.min(this.punchT + dt / dur * 0.3, 0.28);
+        return;
+      }
+    }
+    this.punchT += dt / dur;
+    if (!this.struck && this.punchT >= 0.3) { this.struck = true; this.strike(); }
+    if (this.punchT >= 1) this.punchT = -1;
+  }
+
+  reach() { return 2.3 * this.sc + 0.6; }
+
+  private startPunch(kind: number) {
+    this.punchKind = kind;
+    this.punchT = 0; this.struck = false; this.lungeT = 0;
+    this.punchSide = kind === 2 ? 1 : 1 - this.punchSide;
+    this.combo = this.comboT > 0 ? this.combo + 1 : 1;
+    if (kind >= 1) this.combo = 0;
+    this.comboT = 0.7;
+    // alvo para a investida: o inimigo mais perto dentro do cone da mira
+    const ad = this.aimDir(_b, this.chest).clone(), c = this.chest.clone();
+    let best: Hero | null = null, bs = 1e9;
+    const range = (kind === 2 ? 34 : 16) + 3 * this.sc;
+    for (const e of this.enemies()) {
+      e.closest(c, _w);
+      const to = _w.sub(c), dist = to.length();
+      if (dist > range + e.rad) continue;
+      const dot = to.dot(ad) / Math.max(0.01, dist);
+      if (dot < (dist < this.reach() * 1.5 ? -0.2 : 0.72)) continue;
+      const sc = dist * (1.6 - dot);
+      if (sc < bs) { bs = sc; best = e; }
+    }
+    this.lunge = best;
+    this.g.sfx.whoosh();
+  }
+
+  private strike() {
+    const kind = this.punchKind, d = this.def, sc = this.sc, g = this.g;
+    const c = this.chest.clone();
+    const ad = this.aimDir(_b, c).clone();
+    const reach = this.reach();
+    let hit: Hero | null = null, hp = new THREE.Vector3(), bd = 1e9;
+    // o gigante soca de cima para baixo: vale o braço inteiro, do peito até perto dos joelhos
+    const lowY = sc > 2 ? this.feet + 1.2 * sc : c.y;
+    for (const e of this.enemies()) {
+      e.closest(c, _w);
+      const o = lowY < c.y ? _a2.set(c.x, Math.max(lowY, Math.min(c.y, _w.y)), c.z) : c;
+      const to = _w.clone().sub(o), dist = to.length();
+      if (dist > reach + e.rad) continue;
+      if (to.dot(ad) / Math.max(0.01, dist) < -0.1) continue;
+      if (dist < bd) { bd = dist; hit = e; hp.copy(_w); }
+    }
+    const ch = this.chargeUsed;
+    const pow = [1, 1.9, 2.4 + 3 * ch][kind] * d.str;
+    if (hit) {
+      const dir = hp.clone().sub(c).normalize().multiplyScalar(0.5).addScaledVector(ad, 0.5);
+      if (kind === 1) dir.y += 0.9;
+      if (kind === 2) dir.y += 0.18;
+      dir.normalize();
+      const dmg = [7, 13, 22 + 38 * ch][kind] * d.str;
+      const kb = Math.min(160, [8, 36, 50 + 85 * ch][kind] * d.str / Math.sqrt(hit.mass));
+      this.a.hit(hit, this, dmg, dir, kb, kind, hp, 'soco');
+      this.a.hitStop([0.035, 0.07, 0.13][kind]);
+      this.a.ring(hp.x, hp.y, hp.z, (1.4 + kind * 1.6) * Math.sqrt(sc), kind === 2 ? 0xfff2d0 : 0xffffff, 0.22 + kind * 0.08);
+      const dd = this.a.dist(hp.x, hp.y, hp.z);
+      g.sfx.thud(Math.min(1.4, 0.5 + pow * 0.25), dd);
+      if (kind >= 1) g.sfx.explosion(0.6 + kind * 0.5, dd + 20);
+      this.a.shake(0.1 + kind * 0.18, hp.x, hp.y, hp.z);
+      // o golpe para de avançar no alvo
+      if (this.lunge) this.vel.multiplyScalar(0.25);
+    }
+    // o soco também acerta a cidade
+    const fp = c.clone().addScaledVector(ad, reach * 0.85);
+    const r = [1.0, 1.6, 2.2 + 2.4 * ch][kind] * Math.pow(sc, 0.85);
+    if (this.anySolid(fp.x, fp.y, fp.z, r)) {
+      const res = carve(g, fp.x, fp.y, fp.z, r, { speed: 8 + pow * 7, push: [ad.x * pow * 9, ad.y * pow * 9 + 2, ad.z * pow * 9], noise: 0.35, pChance: 0.6, maxP: 400, dust: 8, filter: (m) => KIND[m] !== K_BEDROCK });
+      g.stats.destroyed += res.count;
+      if (res.count) {
+        g.sfx.hit(dominant(res), Math.min(1.4, 0.4 + res.count / 60), this.a.dist(fp.x, fp.y, fp.z));
+        if (!hit) this.a.shake(Math.min(0.4, res.count / 300), fp.x, fp.y, fp.z);
+      }
+    }
+    if (kind === 2) {
+      g.debris.impulse(fp.x, fp.y, fp.z, 6 + 4 * ch * sc, 30 + 30 * ch);
+      g.bodies.blast(fp.x, fp.y, fp.z, 4 + 3 * ch * sc, 20 + 25 * ch);
+      if (!hit) this.a.ring(fp.x, fp.y, fp.z, 4 + 4 * ch * sc, 0xfff2d0, 0.35);
+    }
+  }
+
+  // ================= levar golpe =================
+  /** `visual`: herói de outro jogador; só a ferida e o empurrão (a vida é o dono quem conta) */
+  takeHit(by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string, visual = false) {
+    if (!this.alive || this.shield > 0) return;
+    if (!visual) { this.vigor -= dmg; this.hurtT = 0; }
+    if (by) this.lastBy = by;
+    const g = this.g, b = this.body, sc = this.sc;
+    const low = this.low;
+    const ko = !visual && this.vigor <= 0;
+    // ferida: quanto mais cansado, mais o golpe arranca
+    const energy = dmg * (0.035 + 0.55 * low * low) * (ko ? 2.2 : 1);
+    const o = _a.copy(at).addScaledVector(dir, -3 * sc);
+    let h = b.rayHit(o.x, o.y, o.z, dir.x, dir.y, dir.z, 7 * sc);
+    if (!h) { this.closest(at, _w); _v.subVectors(_w, o).normalize(); h = b.rayHit(o.x, o.y, o.z, _v.x, _v.y, _v.z, 9 * sc); }
+    const dd = this.a.dist(at.x, at.y, at.z);
+    if (h && energy > 0.3) {
+      const res = b.shoot(h, dir.x, dir.y, dir.z, energy, 0.5 + 1.9 * low, g, 0.22, 1 + 2.2 * low, 0.5 + low);
+      if (res.cells > 3) g.sfx.flesh(Math.min(1, energy / 12), dd);
+      if (res.bone) g.sfx.bone(dd);
+      // golpe forte num corpo moído: o membro sai inteiro
+      const part = h.part;
+      const limb = part !== PT.TORSO && part !== PT.PELVIS && (part !== PT.HEAD || ko);
+      if (kind >= 1 && limb && (ko || low > 0.62) && Math.random() < (ko ? 0.75 : 0.22)) {
+        b.rip(part, dir.x * kb * 0.5, dir.y * kb * 0.5 + 4, dir.z * kb * 0.5);
+        g.sfx.bone(dd);
+      }
+      if (ko && kind === 2 && part === PT.TORSO) {
+        // golpe final no peito: atravessa
+        const h2 = b.rayHit(o.x, o.y, o.z, dir.x, dir.y, dir.z, 9 * sc);
+        if (h2) b.shoot(h2, dir.x, dir.y, dir.z, 70, 3.2, g, 0.35, 4, 1.5);
+      }
+    }
+    // empurrão (o gigante quase não sai do lugar, e só um golpe de verdade o atrapalha)
+    const giant = sc > 2;
+    if (giant && how !== 'soco') kb *= 0.3;
+    this.vel.addScaledVector(dir, kb);
+    this.vel.y += kb * 0.2;
+    if (visual) { /* o resto vem do dono */ }
+    else if (kb > 20) { this.launched = true; this.launchT = 0; this.flying = false; this.grounded = false; }
+    else if (!giant || kind >= 1) this.stun = Math.max(this.stun, (0.16 + kind * 0.12) * (giant ? 0.5 : 1));
+    if (!visual && (kb > 10 || (kind >= 1 && !giant))) { this.punchT = -1; this.charge = 0; this.beam = false; this.clapT = -1; this.stompT = -1; this.dropRock(); }
+    if (!visual && (ko || b.dead)) this.die(by);
+  }
+
+  die(by: Hero | null) {
+    if (!this.alive) return;
+    this.alive = false; this.deadT = 0;
+    this.vigor = 0;
+    this.deaths++; this.lives--;
+    this.deathsBy.push((by ?? this.lastBy)?.netId ?? '');
+    if (by && by !== this) by.kills++;
+    this.beam = false; this.dropRock();
+    this.body.kill('nocaute');
+    this.ragdoll = new Ragdoll(this.body, this.pose.prev, 1 / 60);
+    const v = this.vel;
+    for (let k = 0; k < 16; k++) this.ragdoll.push(k, v.x * 0.8, v.y * 0.8, v.z * 0.8);
+    this.a.ko(this, by ?? this.lastBy);
+  }
+
+  private deadUpdate(dt: number) {
+    this.deadT += dt;
+    const r = this.ragdoll;
+    if (r) {
+      // corpo arremessado também atravessa paredes finas
+      r.step(dt, this.g.world, this.body);
+      this.body.update(dt, this.g);
+    }
+  }
+
+  // ================= poderes =================
+  private powers(dt: number, free: boolean) {
+    const I = this.in, d = this.def;
+    const ok = free && this.punchT < 0 && this.throwT < 0 && this.stompT < 0 && this.dashT < 0;
+    // ---- raio dos olhos (segura) ----
+    if (d.id === 'aurora') {
+      const want = I.power && free && this.energy > 0.02 && this.punchT < 0;
+      if (want !== this.beam) { this.beam = want; this.body.eyeGlow = want ? 4 : 0.5; this.body.parts[PT.HEAD].dirty = true; }
+      if (this.beam) this.beamUpdate(dt); else this.energy = Math.min(1, this.energy + dt * 0.28);
+    } else if (I.power && ok && this.cdPower <= 0) {
+      this.cdPower = d.power.cd; this.uses[0]++;
+      if (d.id === 'colosso') this.stompT = 0;
+      else if (d.id === 'corisco') this.startDash();
+      else if (d.id === 'brasa') {
+        const o = _a.copy(this.pose.fist[1]);
+        this.a.fireball(o, this.aimDir(_v, o).clone(), this);
+        this.punchSide = 1; this.punchKind = 0; this.punchT = 0.3; this.struck = true; this.lunge = null;
+      }
+    }
+    if (I.special && ok && this.cdSpecial <= 0) {
+      this.cdSpecial = d.special.cd; this.uses[1]++;
+      if (d.id === 'aurora') this.clapT = 0;
+      else if (d.id === 'colosso') this.throwT = 0;
+      else if (d.id === 'corisco') this.storm();
+      else if (d.id === 'brasa') this.erupt();
+    }
+    if (I.dash && ok && d.id === 'colosso' && this.cdDash <= 0) { this.cdDash = d.dash.cd; this.uses[2]++; this.dashT = 0; this.dashDir.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); this.dashHit.clear(); this.g.sfx.whoosh(); }
+    // ---- palma ----
+    if (this.clapT >= 0) {
+      const old = this.clapT;
+      this.clapT += dt / 0.8;
+      if (old < 0.55 && this.clapT >= 0.55) this.clap();
+      if (this.clapT >= 1) this.clapT = -1;
+    }
+    // ---- pisão ----
+    if (this.stompT >= 0) {
+      const old = this.stompT;
+      this.stompT += dt / 1.0;
+      if (old < 0.52 && this.stompT >= 0.52) this.stomp();
+      if (this.stompT >= 1) this.stompT = -1;
+    }
+    // ---- arremesso ----
+    if (this.throwT >= 0) {
+      const old = this.throwT;
+      this.throwT += dt / 1.25;
+      if (old < 0.22 && this.throwT >= 0.22) this.grabRock();
+      if (this.rockB) this.holdRock();
+      if (old < 0.6 && this.throwT >= 0.6) this.release();
+      if (this.throwT >= 1) this.throwT = -1;
+    }
+  }
+
+  private beamUpdate(dt: number) {
+    const g = this.g;
+    this.energy = Math.max(0, this.energy - dt * 0.3);
+    const o = this.pose.eye;
+    const dir = this.aimDir(_v, o).clone();
+    const hw = raycast(g.world, o.x, o.y, o.z, dir.x, dir.y, dir.z, 300);
+    let t = hw ? hw.t : 300;
+    let tgt: Hero | null = null;
+    for (const e of this.enemies()) {
+      const h = e.body.rayHit(o.x, o.y, o.z, dir.x, dir.y, dir.z, t);
+      if (h) { t = h.t; tgt = e; }
+    }
+    this.beamO.copy(o);
+    this.beamE.copy(o).addScaledVector(dir, t);
+    this.beamHero = !!tgt;
+    const E = this.beamE;
+    this.beamTick -= dt; this.carveTick -= dt;
+    if (tgt && this.beamTick <= 0) {
+      this.beamTick = 0.08;
+      this.a.hit(tgt, this, 3.4, dir, 3.5, 0, E, 'raio');
+      g.fx.sparks(E.x, E.y, E.z, 4, -dir.x, -dir.y, -dir.z, 10, 1);
+    } else if (!tgt && hw && this.carveTick <= 0) {
+      this.carveTick = 0.035;
+      const res = carve(g, E.x, E.y, E.z, 1.35, { speed: 7, scorch: 220, noise: 0.3, pChance: 0.3, maxP: 24, filter: (m) => KIND[m] !== K_BEDROCK });
+      g.stats.destroyed += res.count;
+      if (Math.random() < 0.12) g.fire.igniteSphere(E.x, E.y, E.z, 2, 0.3, 6);
+      if (Math.random() < 0.5) g.fx.sparks(E.x, E.y, E.z, 3, -dir.x, -dir.y, -dir.z, 12, 1);
+    }
+  }
+
+  private sonic() {
+    const p = this.pos;
+    this.a.ring(p.x, p.y, p.z, 9, 0xeaf4ff, 0.45);
+    this.g.sfx.cannon();
+    this.a.shake(0.35, p.x, p.y, p.z);
+    // a onda do estrondo estilhaça vidro em volta
+    carve(this.g, p.x, p.y, p.z, 9, { filter: (m) => !!GLASSY[m], speed: 10, pChance: 0.4, quiet: true });
+  }
+
+  private clap() {
+    const g = this.g, c = this.chest.clone().addScaledVector(this.aimDir(_v), 2 * this.sc);
+    const R = 26;
+    for (const e of this.enemies()) {
+      e.closest(c, _w);
+      const to = _w.clone().sub(c), d = to.length();
+      if (d > R) continue;
+      to.normalize(); to.y += 0.25; to.normalize();
+      this.a.hit(e, this, 10 + 8 * (1 - d / R), to, 14 + 46 * (1 - d / R), 1, _w, 'estrondo');
+    }
+    const res = carve(g, c.x, c.y, c.z, 20, { filter: (m) => !!GLASSY[m], speed: 22, pChance: 0.6, quiet: true });
+    carve(g, c.x, c.y, c.z, 3.2, { speed: 20, pChance: 0.6, noise: 0.4, filter: (m) => KIND[m] !== K_BEDROCK });
+    g.stats.destroyed += res.count;
+    g.debris.impulse(c.x, c.y, c.z, 22, 40);
+    g.bodies.blast(c.x, c.y, c.z, 14, 30);
+    g.critters.blast(c.x, c.y, c.z, 24, 30);
+    this.a.ring(c.x, c.y, c.z, R, 0xeaf4ff, 0.6);
+    this.a.ring(c.x, c.y, c.z, R * 0.6, 0xffffff, 0.4);
+    const dd = this.a.dist(c.x, c.y, c.z);
+    g.sfx.explosion(2.2, dd); g.sfx.cannon();
+    this.a.shake(0.7, c.x, c.y, c.z);
+    this.a.hitStop(0.06);
+  }
+
+  private stomp() {
+    const g = this.g, f = this.pose.foot[1], sc = this.sc;
+    const x = f.x, y = this.feet, z = f.z;
+    const R = 40;
+    const res = carve(g, x, y, z, 2.2 * sc, { speed: 16, noise: 0.45, pChance: 0.55, maxP: 500, dust: 20, filter: (m) => KIND[m] !== K_BEDROCK });
+    let n = res.count;
+    // rachaduras em volta
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3, rr = 9 + Math.random() * 16;
+      const cx = x + Math.cos(a) * rr, cz = z + Math.sin(a) * rr;
+      n += carve(g, cx, y - 0.5, cz, 1.6 + Math.random() * 1.4, { speed: 14, noise: 0.5, pChance: 0.5, maxP: 60, filter: (m) => KIND[m] !== K_BEDROCK }).count;
+    }
+    g.stats.destroyed += n;
+    for (const e of this.enemies()) {
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z), dy = e.feet - y;
+      if (d > R || dy > 14) continue;
+      const k = 1 - d / R;
+      this.a.hit(e, this, 8 + 16 * k, _v.set((e.pos.x - x) / (d + 0.1) * 0.35, 1, (e.pos.z - z) / (d + 0.1) * 0.35).normalize(), 22 + 40 * k, 1, e.pos, 'pisão');
+    }
+    g.debris.impulse(x, y, z, R * 0.7, 26);
+    g.bodies.blast(x, y, z, R * 0.5, 24);
+    g.critters.blast(x, y, z, R, 30);
+    this.a.ring(x, y + 0.5, z, R, 0xd8c8b0, 0.8);
+    this.a.ring(x, y + 0.5, z, R * 0.5, 0xfff0d8, 0.5);
+    g.fx.dust(x, y + 1, z, 0.65, 0.6, 0.55, 14, 12, 10);
+    const dd = this.a.dist(x, y, z);
+    g.sfx.quakeBoom(1.3, dd); g.sfx.explosion(3, dd);
+    this.a.shake(1.2, x, y, z);
+    this.a.hitStop(0.08);
+  }
+
+  private grabRock() {
+    const g = this.g, w = g.world;
+    const o = this.pose.eye, dir = this.aimDir(_v, o);
+    const h = raycast(w, o.x, o.y, o.z, dir.x, dir.y, dir.z, 46);
+    // sem nada na mira: arranca o chão na frente dos pés
+    const p = h ? new THREE.Vector3(h.x + 0.5, h.y + 0.5, h.z + 0.5) : new THREE.Vector3(this.pos.x - Math.sin(this.yaw) * 7 * this.sc / 4, this.feet - 1, this.pos.z - Math.cos(this.yaw) * 7 * this.sc / 4);
+    const R = 3.6, cells: number[] = [];
+    for (let y = Math.floor(p.y - R); y <= p.y + R; y++) for (let z = Math.floor(p.z - R); z <= p.z + R; z++) for (let x = Math.floor(p.x - R); x <= p.x + R; x++) {
+      if ((x + .5 - p.x) ** 2 + (y + .5 - p.y) ** 2 + (z + .5 - p.z) ** 2 > R * R) continue;
+      const m = w.get(x, y, z);
+      if (!m || KIND[m] === K_BEDROCK || !w.solid(x, y, z)) continue;
+      cells.push(x + DZ * z + DY * y);
+    }
+    if (cells.length < 12) return;
+    const n0 = g.bodies.list.length;
+    g.bodies.fromWorld(cells, cells.length, { vx: 0, vy: 12, vz: 0, spin: 0.5 });
+    if (g.bodies.list.length > n0) {
+      this.rockB = g.bodies.list[g.bodies.list.length - 1];
+      g.sfx.crack(1, this.a.dist(p.x, p.y, p.z));
+      g.fx.dust(p.x, p.y, p.z, 0.6, 0.56, 0.5, 6, 3, 5);
+    }
+  }
+  private holdRock() {
+    const b = this.rockB;
+    if (!b || !b.pos) { this.rockB = null; return; }
+    const f0 = this.pose.fist[0], f1 = this.pose.fist[1];
+    _w.set((f0.x + f1.x) / 2, Math.max(f0.y, f1.y) + b.radius * 0.7, (f0.z + f1.z) / 2);
+    // puxa até as mãos (forte, mas sem teletransporte)
+    _v.subVectors(_w, b.pos);
+    b.vel.copy(_v.multiplyScalar(Math.min(60, 9 / Math.max(0.016, 1 / 60))).clampLength(0, 90));
+  }
+  private release() {
+    const b = this.rockB;
+    if (!b) return;
+    const dir = this.aimDir(_v, b.pos);
+    b.vel.copy(dir).multiplyScalar(85).add(_w.set(0, 5, 0));
+    b.ang?.set?.((Math.random() - .5) * 4, (Math.random() - .5) * 4, (Math.random() - .5) * 4);
+    this.a.rock(b, this);
+    this.rockB = null;
+    this.g.sfx.whoosh();
+  }
+  private dropRock() { this.rockB = null; if (this.throwT >= 0) this.throwT = -1; }
+
+  private startDash() {
+    const ad = this.aimDir(_v, this.chest);
+    this.dashDir.set(ad.x, clamp(ad.y, -0.45, 0.45), ad.z).normalize();
+    this.dashT = 0; this.dashHit.clear();
+    this.g.sfx.thunder(this.a.dist(this.pos.x, this.pos.y, this.pos.z) + 40);
+  }
+  private dashUpdate(dt: number) {
+    const corisco = this.def.id === 'corisco';
+    const dur = corisco ? 0.26 : 1.15, spd = corisco ? 190 : 34;
+    const from = this.chest.clone();
+    this.dashT += dt;
+    this.vel.copy(this.dashDir).multiplyScalar(spd);
+    if (!corisco) this.vel.y = -8;
+    // quem estiver no caminho
+    for (const e of this.enemies()) {
+      if (this.dashHit.has(e.id)) continue;
+      e.closest(from, _w);
+      if (_w.distanceTo(from) > (corisco ? 3.2 + spd * dt : this.reach() + e.rad)) continue;
+      this.dashHit.add(e.id);
+      const dir = this.dashDir.clone(); dir.y += 0.35; dir.normalize();
+      this.a.hit(e, this, corisco ? 15 : 24, dir, corisco ? 46 : Math.min(120, 70 / Math.sqrt(e.mass) * 3), 2, _w.clone(), corisco ? 'rajada' : 'investida');
+      this.a.hitStop(0.06);
+      this.a.ring(_w.x, _w.y, _w.z, 4, corisco ? 0x9af4ff : 0xfff0d8, 0.3);
+    }
+    if (corisco) this.a.streak(from, _a.copy(from).addScaledVector(this.dashDir, -spd * dt * 1.4), 0x9af4ff, 0.35);
+    if (this.dashT >= dur) { this.dashT = -1; this.vel.multiplyScalar(corisco ? 0.12 : 0.3); }
+  }
+
+  private storm() {
+    const g = this.g, o = this.pose.eye, dir = this.aimDir(_v, o);
+    const h = raycast(g.world, o.x, o.y, o.z, dir.x, dir.y, dir.z, 160);
+    const p = h ? _w.set(h.x, h.y, h.z) : _w.copy(o).addScaledVector(dir, 60);
+    // o primeiro raio procura um inimigo perto da mira
+    let first: Hero | null = null, bd = 18;
+    for (const e of this.enemies()) { const d = Math.hypot(e.pos.x - p.x, e.pos.z - p.z); if (d < bd) { bd = d; first = e; } }
+    const px = p.x, pz = p.z;
+    for (let i = 0; i < 6; i++) {
+      setTimeout(() => {
+        if (!this.a.heroes.includes(this)) return;
+        const tgt = i === 0 && first ? first : i % 2 === 1 ? this.enemies().find((e) => Math.hypot(e.pos.x - px, e.pos.z - pz) < 26) ?? null : null;
+        const x = tgt ? tgt.pos.x + (Math.random() - .5) * 2 : px + (Math.random() - .5) * 18, z = tgt ? tgt.pos.z + (Math.random() - .5) * 2 : pz + (Math.random() - .5) * 18;
+        this.a.bolt(x, z, this);
+      }, i * 190);
+    }
+  }
+
+  private erupt() {
+    const g = this.g, p = this.pos.clone();
+    const R = 18;
+    for (const e of this.enemies()) {
+      e.closest(p, _w);
+      const to = _w.clone().sub(p), d = to.length();
+      if (d > R) continue;
+      to.normalize(); to.y += 0.4; to.normalize();
+      this.a.hit(e, this, 12 + 18 * (1 - d / R), to, 20 + 40 * (1 - d / R), 1, _w, 'erupção');
+    }
+    const sh = this.shield; this.shield = 1;
+    const res = carve(g, p.x, p.y, p.z, 5, { speed: 30, scorch: 230, noise: 0.35, pChance: 0.6, maxP: 400, dust: 10, filter: (m) => KIND[m] !== K_BEDROCK });
+    g.stats.destroyed += res.count;
+    g.fx.explosion(p.x, p.y, p.z, 6);
+    g.fire.igniteSphere(p.x, p.y, p.z, 12, 0.35, 160);
+    g.render.flash(p.x, p.y + 2, p.z, 900, 0.6);
+    g.debris.impulse(p.x, p.y, p.z, 16, 40);
+    g.bodies.blast(p.x, p.y, p.z, 10, 30);
+    this.a.ring(p.x, p.y, p.z, R, 0xff8a3a, 0.6);
+    g.sfx.explosion(3.5, this.a.dist(p.x, p.y, p.z));
+    this.a.shake(0.8, p.x, p.y, p.z);
+    this.shield = sh;
+  }
+
+  dispose() {
+    this.body.dispose();
+  }
+}
