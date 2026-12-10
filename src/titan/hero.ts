@@ -159,7 +159,8 @@ export class Hero {
     const dx = v.x / sp, dy = v.y / sp, dz = v.z / sp;
     const fl = this.flying || this.launched;
     const feet = this.feet;
-    const r = 1.5 * sc + Math.min(1.6, sp * 0.02);
+    // buraco do tamanho do corpo e um pouco mais quando vem rápido (os pequenos também abrem passagem)
+    const r = 1.5 * Math.max(sc, 0.95) + Math.min(2.2, sp * 0.025);
     const ys = fl ? [this.pos.y] : sc > 2 ? [feet + 0.22 * 6 * sc, feet + 0.5 * 6 * sc, feet + 0.8 * 6 * sc] : [feet + 1.6 * sc, feet + 4.2 * sc];
     let total = 0;
     let res: ReturnType<typeof carve> | null = null;
@@ -178,8 +179,11 @@ export class Hero {
     const d = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
     if (this.stepCool <= 0 || total > 40) { g.sfx.hit(dominant(res), Math.min(1.3, 0.35 + total / 70), d); this.stepCool = 0.08; }
     if (total > 30) this.a.shake(Math.min(0.5, total / 400), this.pos.x, this.pos.y, this.pos.z);
-    const k = total * 0.0032 / this.mass;
-    v.multiplyScalar(Math.max(this.launched ? 0.75 : 0.6, 1 - k));
+    // o freio depende da força do herói, não do tamanho; voando rápido quase não freia
+    // (atravessa o prédio), devagar vai perdendo força e para no meio
+    const fast = fl && !this.launched && sp > Math.max(45, this.def.flySpd * 1.6);
+    const k = total * (fast ? 0.00035 : 0.0042) / Math.max(this.mass, this.def.heft * (fl ? 1.4 : 1));
+    v.multiplyScalar(Math.max(this.launched ? 0.75 : fast ? 0.96 : 0.6, 1 - k));
     if (this.launched) this.hurtWall(total);
   }
   private anySolid(cx: number, cy: number, cz: number, r: number) {
@@ -196,7 +200,8 @@ export class Hero {
   private move(dt: number) {
     const v = this.vel, p = this.pos;
     const sp = v.length();
-    const thr = this.launched ? 12 : this.dashT >= 0 ? 10 : this.def.plow > 0 ? this.def.plow : 1.5;
+    // voando, qualquer embalo já quebra a parede (devagar, só um pedaço)
+    const thr = this.launched ? 12 : this.dashT >= 0 ? 10 : this.flying && this.def.fly ? 9 : this.def.plow > 0 ? this.def.plow : 1.5;
     if (sp > thr) this.plow(sp);
     const steps = Math.min(14, Math.max(1, Math.ceil(v.length() * dt / 0.4)));
     const h = dt / steps;
@@ -428,7 +433,7 @@ export class Hero {
     if (this.punchT >= 1) this.punchT = -1;
   }
 
-  reach() { return 2.3 * this.sc + 0.6; }
+  reach() { return 2.3 * Math.max(this.sc, 0.9) + 0.8; }
 
   private startPunch(kind: number) {
     this.punchKind = kind;
@@ -492,9 +497,9 @@ export class Hero {
     // o soco também acerta a cidade
     const fp = c.clone().addScaledVector(ad, reach * 0.85);
     // heróis do tamanho de gente batem com força de super-herói: o buraco não encolhe com eles
-    const r = [1.0, 1.6, 2.2 + 2.4 * ch][kind] * Math.max(1, Math.pow(sc, 0.85));
+    const r = [1.8, 2.7, 3.6 + 3.4 * ch][kind] * (sc > 2 ? Math.pow(sc, 0.85) * 0.75 : 0.75 + 0.25 * d.str);
     if (this.anySolid(fp.x, fp.y, fp.z, r)) {
-      const res = carve(g, fp.x, fp.y, fp.z, r, { speed: 8 + pow * 7, push: [ad.x * pow * 9, ad.y * pow * 9 + 2, ad.z * pow * 9], noise: 0.35, pChance: 0.6, maxP: 400, dust: 8, filter: (m) => KIND[m] !== K_BEDROCK });
+      const res = carve(g, fp.x, fp.y, fp.z, r, { speed: 8 + pow * 7, push: [ad.x * pow * 9, ad.y * pow * 9 + 2, ad.z * pow * 9], noise: 0.35, pChance: 0.6, maxP: 600, dust: 10, filter: (m) => KIND[m] !== K_BEDROCK });
       g.stats.destroyed += res.count;
       if (res.count) {
         g.sfx.hit(dominant(res), Math.min(1.4, 0.4 + res.count / 60), this.a.dist(fp.x, fp.y, fp.z));
@@ -502,9 +507,10 @@ export class Hero {
       }
     }
     if (kind === 2) {
-      g.debris.impulse(fp.x, fp.y, fp.z, 6 + 4 * ch * sc, 30 + 30 * ch);
-      g.bodies.blast(fp.x, fp.y, fp.z, 4 + 3 * ch * sc, 20 + 25 * ch);
-      if (!hit) this.a.ring(fp.x, fp.y, fp.z, 4 + 4 * ch * sc, 0xfff2d0, 0.35);
+      const S = Math.max(1, sc);
+      g.debris.impulse(fp.x, fp.y, fp.z, 7 + 5 * ch * S, 34 + 34 * ch);
+      g.bodies.blast(fp.x, fp.y, fp.z, 5 + 4 * ch * S, 24 + 28 * ch);
+      if (!hit) this.a.ring(fp.x, fp.y, fp.z, 5 + 5 * ch * S, 0xfff2d0, 0.35);
     }
   }
 
