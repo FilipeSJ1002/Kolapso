@@ -399,7 +399,7 @@ export class Duel implements Arena {
   hit(v: Hero, by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string) {
     // barra do golpe final: enche batendo (e um pouco apanhando)
     if (how !== 'golpe final' && v.alive && v.shield <= 0) {
-      if (by && by !== v && !by.fin) by.meter = Math.min(1, by.meter + dmg / 170);
+      if (by && by !== v && !by.fin) by.meter = Math.min(1, by.meter + dmg / (v.kit ? 600 : 170));
       v.meter = Math.min(1, v.meter + dmg / 420);
     }
     const n = this.net;
@@ -693,9 +693,10 @@ export class Duel implements Arena {
     const fwd = _v.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     let pivot: THREE.Vector3;
-    if (h.alive) pivot = new THREE.Vector3(h.pos.x, h.pos.y + (h.flying ? 0.9 : 1.9) * sc, h.pos.z);
+    if (h.alive) pivot = new THREE.Vector3(h.pos.x, h.pos.y + (h.kit ? 2 : h.flying ? 0.9 : 1.9) * sc, h.pos.z);
     else { const p = h.body.pts; pivot = new THREE.Vector3(p[0], p[1] + 2 * sc, p[2]); }
-    const dist = 6.5 + 4.6 * sc, side = 1.5 * Math.pow(sc, 0.85);
+    // o Kolapso é enorme: câmera mais alta e por cima do ombro para enxergar a briga em volta
+    const dist = (6.5 + 4.6 * sc) * (h.kit ? 1.3 : 1), side = 1.5 * Math.pow(sc, 0.85) * (h.kit ? 2.6 : 1);
     const want = new THREE.Vector3().copy(right).multiplyScalar(side).addScaledVector(fwd, -dist).add(_w.set(0, 0.6 * sc, 0));
     // parede atrás: a câmera chega mais perto
     // herói enterrado num prédio: o ponto de apoio sobe até sair do concreto
@@ -825,7 +826,7 @@ export class Duel implements Arena {
   private hudUpdate(dt: number) {
     const B = this.heroes.find((h) => h.kit);
     const be = this.hud.boss;
-    if (!B || !B.alive || this.talk) { if (!be.hidden) be.hidden = true; }
+    if (!B || !B.alive || this.talk || B.isPlayer) { if (!be.hidden) be.hidden = true; }
     else {
       if (be.hidden) { be.hidden = false; be.querySelector('b')!.textContent = B.def.name; }
       be.querySelector('span')!.textContent = B.kit!.phase ? ['', 'Fase 2', 'Fase final'][B.kit!.phase] : B.def.title;

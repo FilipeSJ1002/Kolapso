@@ -262,6 +262,7 @@ export class BossKit {
     if (h.caught || h.heldBy) return;
     const foes = h.enemies();
     if (!foes.length) return;
+    if (h.isPlayer) { this.pullTick(dt, foes); return; }
     // chuva de destroços em cima de quem luta
     this.metT -= dt;
     if (this.metT <= 0) {
@@ -279,6 +280,10 @@ export class BossKit {
       this.pullT -= dt;
       if (this.pullT <= 0 && this.pull < 0) { this.pull = 0; this.pullT = this.phase === 2 ? 11 : 15; h.a.ring(h.pos.x, h.pos.y, h.pos.z, 60, 0xff3a2a, 1.6); h.g.sfx.holeOpen?.(h.a.dist(h.pos.x, h.pos.y, h.pos.z)); }
     }
+    this.pullTick(dt, foes);
+  }
+  private pullTick(dt: number, foes: Hero[]) {
+    const h = this.h;
     if (this.pull >= 0) {
       this.pull += dt;
       for (const e of foes) {
@@ -287,6 +292,30 @@ export class BossKit {
       }
       if (this.pull > 2.2) { this.pull = -1; this.wave(1.6); }
     }
+  }
+
+  /** jogador: chuva de destroços onde ele mira (em cima de quem estiver na mira) */
+  rain() {
+    const h = this.h, c = h.chest, ad = h.aimDir(_v.set(0, 0, 0), c).clone();
+    const fx = ad.x, fz = ad.z, fl = Math.hypot(fx, fz) || 1;
+    const n = [5, 7, 9][this.phase];
+    const tg = h.enemies().filter((e) => { const d = _w.subVectors(e.pos, c), l = d.length(); return l < 220 && d.dot(ad) / l > 0.82; });
+    const R = 45 + h.sc * 3;
+    const px = c.x + fx / fl * R, pz = c.z + fz / fl * R;
+    for (let i = 0; i < n; i++) {
+      const t = tg[i % Math.max(1, tg.length)];
+      const x = t ? t.pos.x : px, z = t ? t.pos.z : pz;
+      this.drop(x + (Math.random() - .5) * 20, z + (Math.random() - .5) * 20, i * 0.1);
+    }
+    h.g.sfx.whoosh();
+    h.a.ring(c.x, c.y, c.z, 18, 0xff3a2a, 0.6);
+  }
+  /** jogador: puxa todo mundo para perto e solta numa explosão */
+  gravity() {
+    const h = this.h;
+    if (this.pull >= 0) return;
+    this.pull = 0;
+    h.a.ring(h.pos.x, h.pos.y, h.pos.z, 60, 0xff3a2a, 1.6); h.g.sfx.holeOpen?.(h.a.dist(h.pos.x, h.pos.y, h.pos.z));
   }
 
   private enter(p: number) {

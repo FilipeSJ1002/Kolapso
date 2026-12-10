@@ -9,7 +9,7 @@ import { MAPS } from './maps';
 import { ico } from './ui';
 import { store } from './store';
 import { BINDS, keyOf, keyName, setBind, resetBinds, captureNext } from './input';
-import { HEROES, heroById } from './titan/heroes';
+import { HEROES, BOSSES, heroById } from './titan/heroes';
 import { DEFAULT_DUEL, DIFF_T, type DuelCfg } from './titan/duel';
 import type { OnlineUI } from './titan/lobby';
 import { CHAPTERS, STORY_KEY } from './titan/story';
@@ -178,7 +178,7 @@ export class Menu {
       cfg: { ...DEFAULT_CFG, ...(sv.cfg ?? {}) },
     };
     this.titan = { ...DEFAULT_DUEL, ...(store.get<Partial<DuelCfg>>('titan') ?? {}) };
-    if (!HEROES.some((h) => h.id === this.titan.hero)) this.titan.hero = DEFAULT_DUEL.hero;
+    if (![...HEROES, ...BOSSES].some((h) => h.id === this.titan.hero)) this.titan.hero = DEFAULT_DUEL.hero;
     this.opts = { ...DEFAULT_OPTS, ...(store.get<Partial<Opts>>('opts') ?? {}) };
     store.merge.push((remote) => {
       if (remote.fps) { const r = remote.fps as Partial<FpsSave>; Object.assign(this.save.prefs, r.prefs ?? {}); Object.assign(this.save.look, r.look ?? {}); Object.assign(this.save.loadout, r.loadout ?? {}); Object.assign(this.save.cfg, r.cfg ?? {}); }
@@ -440,12 +440,12 @@ export class Menu {
   private titanHtml() {
     const c = this.titan, teams = c.mode === 'teams', free = c.mode === 'free', two = !!c.split;
     const maps = MAPS.filter((m) => !m.soon);
-    const ids = HEROES.map((h) => h.id);
+    const ids = [...HEROES, ...BOSSES].map((h) => h.id);
     const MODES: DuelCfg['mode'][] = ['ffa', 'teams', 'free'];
     const MODE_T = { ffa: 'Todos contra todos', teams: 'Equipes', free: 'Livre (só destruir)' };
     c.hero2 ??= ids.find((x) => x !== c.hero) ?? ids[0];
     const rows: Row[] = [
-      { label: two ? 'Herói · jogador 1' : 'Herói', value: () => heroById(c.hero).name, step: (d) => { c.hero = cycle(ids, c.hero, d); } },
+      { label: two ? 'Herói · jogador 1' : 'Herói', value: () => heroById(c.hero).name, step: (d) => { c.hero = cycle(ids, c.hero, d); if (heroById(c.hero).boss && !two) { c.mode = 'teams'; c.allies = 0; c.foes = HEROES.length; } } },
       { label: 'Jogadores', value: () => (two ? (pads.list.length ? '2 · tela dividida' : '2 · ligue um controle') : '1'), step: () => { c.split = !c.split; } },
     ];
     if (two) rows.push({ label: 'Herói · jogador 2', value: () => heroById(c.hero2!).name, step: (d) => { c.hero2 = cycle(ids, c.hero2!, d); } });

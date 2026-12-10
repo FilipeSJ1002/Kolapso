@@ -26,7 +26,7 @@ export interface HeroDef {
   power: Ability; special: Ability; dash: Ability;
   /** golpe final (barra cheia) */
   fin: string;
-  /** chefe (não aparece na escolha de heróis) */
+  /** chefe: mais forte que todos; dá para jogar com ele contra todos os titãs */
   boss?: boolean;
   stats: [number, number, number, number];
 }
@@ -99,9 +99,9 @@ export const BOSSES: HeroDef[] = [
     look: look({ skin: 0x16121b, top: 0x16121b, pants: 0x16121b, eyes: 0xff3a1a, suit: 0, build: 2, muscle: 1 }),
     scale: 7.8, fly: true, walk: 11, run: 20, flySpd: 17, boost: 34, jump: 30,
     vigor: 2600, str: 2.6, heft: 16, plow: 0, punchDur: 0.66, color: '#ff3a2a', glow: 0xff2a1a,
-    power: { name: 'Chuva de destroços', desc: 'Pedras em brasa caem do céu', cd: 5 },
+    power: { name: 'Chuva de destroços', desc: 'Pedras em brasa caem onde você mira', cd: 5 },
     special: { name: 'Onda de colapso', desc: 'Explode tudo em volta', cd: 6 },
-    dash: { name: 'Avanço', desc: 'Atravessa prédios', cd: 4 },
+    dash: { name: 'Gravidade', desc: 'Puxa todos para perto e explode', cd: 12 },
     stats: [1, 0.4, 1, 1],
   },
 ];

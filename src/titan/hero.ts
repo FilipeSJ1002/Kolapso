@@ -766,6 +766,14 @@ export class Hero {
   private powers(dt: number, free: boolean) {
     const I = this.in, d = this.def;
     const ok = free && this.punchT < 0 && this.throwT < 0 && this.stompT < 0 && this.dashT < 0;
+    // Kolapso nas mãos do jogador: os golpes saem no botão (o chefe controlado pelo jogo solta sozinho)
+    if (this.kit) {
+      if (!this.isPlayer || !ok) return;
+      if (I.power && this.cdPower <= 0) { this.cdPower = d.power.cd; this.uses[0]++; this.kit.rain(); }
+      if (I.special && this.cdSpecial <= 0) { this.cdSpecial = d.special.cd; this.uses[1]++; this.kit.wave(); }
+      if (I.dash && this.cdDash <= 0) { this.cdDash = d.dash.cd; this.uses[2]++; this.kit.gravity(); }
+      return;
+    }
     // ---- raio dos olhos (segura) ----
     if (d.id === 'aurora') {
       const want = I.power && free && this.energy > 0.02 && this.punchT < 0;
