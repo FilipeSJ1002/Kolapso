@@ -308,6 +308,7 @@ addEventListener('keydown', (e) => {
   if (duel) {
     if (e.code === 'Escape' && ctl.freeLook) { ctl.freeLook = false; duel.pause(true); if (!duel.over && !menu.isOpen) showCPause(false); return; }
     if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.code === 'KeyG' && !e.repeat && !duel.paused && !duel.net && !duel.talk) { setSlow(!game.slowmo); return; }
     if (!e.repeat && !duel.paused) duel.keyDown(e.code);
     return;
   }
@@ -567,6 +568,7 @@ function padTitan(i: number, p: Pad, dt: number) {
   if (p.hit(BTN.RS)) d.keyDown('KeyE', i);
   if (p.hit(BTN.UP)) d.keyDown('KeyR', i);
   if (p.hit(BTN.BACK)) d.keyDown('Tab', i);
+  if (p.hit(BTN.LEFT) && !d.net && !d.talk) setSlow(!game.slowmo);
 }
 const fakeKey = (code: string) => ({ code, preventDefault() { /* nada */ } }) as unknown as KeyboardEvent;
 function padCombatTick(p: Pad, dt: number) {
@@ -737,7 +739,7 @@ function startCombat(withPlayer: boolean) {
 }
 // ---------- Titãs ----------
 let duel: Duel | null = null;
-function endDuel() { if (!duel) return; const net = !!duel.net; duel.dispose(); duel = null; (window as any).__g.duel = null; if (net) online.matchOver(); }
+function endDuel() { if (!duel) return; game.slowmo = false; const net = !!duel.net; duel.dispose(); duel = null; (window as any).__g.duel = null; if (net) online.matchOver(); }
 function startDuel(over?: Partial<DuelCfg>) {
   wheelClose(false);
   fade(560);

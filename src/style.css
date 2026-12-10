@@ -523,3 +523,11 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 .chaps .mb { font-size: 21px; padding-top: 9px; padding-bottom: 9px; white-space: nowrap; }
 .chaps .mb em { font-style: normal; opacity: .5; min-width: 1em; }
 .chaps .mb .tag { margin-left: auto; }
+/* chefe: barra no topo */
+#titan .tboss { position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%); width: min(560px, 60vw); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 12px; pointer-events: none; }
+#titan .tboss[hidden] { display: none; }
+#titan .tboss b { font: 800 22px/1 var(--display); letter-spacing: .16em; text-transform: uppercase; color: #ff5a3a; text-shadow: 0 0 18px rgba(255, 60, 30, .6); }
+#titan .tboss span { justify-self: end; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; opacity: .75; }
+#titan .tboss i { grid-column: 1 / -1; height: 8px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 90, 60, .35); border-radius: 2px; overflow: hidden; }
+#titan .tboss u { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #7a1408, #ff3a1a 70%, #ffb070); box-shadow: 0 0 12px rgba(255, 60, 30, .7); transition: width .25s; }
+#titan.cine .tboss { opacity: 0; }

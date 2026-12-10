@@ -51,6 +51,8 @@ export class Lightning {
   private recent: { x: number; z: number; t: number }[] = [];
   private time = 0;
   private stormT = 0;
+  /** céu fechado do clima escolhido (chuva/temporal), mesmo sem raios */
+  baseGloom = 0;
 
   constructor(public g: Game) {
     const geo = new THREE.InstancedBufferGeometry();
@@ -201,7 +203,7 @@ export class Lightning {
   update(dt: number) {
     this.time += dt;
     this.stormT = Math.max(0, this.stormT - dt);
-    this.g.render.gloom = this.stormT > 0 ? 1 : 0;
+    this.g.render.gloom = this.stormT > 0 ? 1 : this.baseGloom;
     for (let i = 0; i < this.queue.length; i++) {
       const q = this.queue[i];
       q.t -= dt;
@@ -252,7 +254,7 @@ export class Lightning {
   clear() {
     this.bolts.length = 0; this.queue.length = 0; this.stormT = 0;
     this.mesh.visible = false; this.geo.instanceCount = 0;
-    this.g.render.strobe = 0; this.g.render.gloom = 0;
+    this.g.render.strobe = 0; this.g.render.gloom = 0; this.baseGloom = 0;
   }
 }
 

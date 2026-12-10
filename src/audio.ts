@@ -718,6 +718,24 @@ export class Sfx {
 
   private sirenN: { g: GainNode; stop: () => void } | null = null;
   private heliN: { g: GainNode; stop: () => void } | null = null;
+  private rainN: { g: GainNode; stop: () => void } | null = null;
+  /** Chuva (0 desliga, 1 chuva, 2 temporal): chiado filtrado em loop. */
+  rain(level: number) {
+    if (!this.ctx) return;
+    if (level > 0.01 && !this.rainN && this.ok()) {
+      this.rainN = this.loop((c, g) => {
+        const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true;
+        const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700;
+        const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+        src.connect(hp); hp.connect(lp); lp.connect(g); src.start();
+        return () => src.stop();
+      }, 0.0001);
+    }
+    const n = this.rainN;
+    if (!n) return;
+    n.g.gain.setTargetAtTime(this.muted || level <= 0.01 ? 0.0001 : 0.16 * level, this.ctx.currentTime, 0.8);
+    if (level <= 0.01) { this.rainN = null; setTimeout(() => n.stop(), 3000); }
+  }
   /** Sirenes ao longe (0 desliga): sobem e descem devagar, duas viaturas fora de fase. */
   siren(level: number) {
     if (!this.ctx) return;

@@ -26,6 +26,8 @@ export interface HeroDef {
   power: Ability; special: Ability; dash: Ability;
   /** golpe final (barra cheia) */
   fin: string;
+  /** chefe (não aparece na escolha de heróis) */
+  boss?: boolean;
   stats: [number, number, number, number];
 }
 
@@ -89,4 +91,18 @@ export const HEROES: HeroDef[] = [
     stats: [0.9, 0.5, 0.85, 0.7],
   },
 ];
-export const heroById = (id: string) => HEROES.find((h) => h.id === id) ?? HEROES[0];
+/** O chefe final: a cidade desabada com vontade própria. */
+export const BOSSES: HeroDef[] = [
+  {
+    id: 'kolapso', fin: 'Colapso Total', name: 'Kolapso', title: 'O Fim da Cidade', boss: true,
+    desc: 'Tudo o que caiu na cidade, montado num corpo só. Pedra negra em brasa, punhos do tamanho de carros e um anel de destroços em volta.',
+    look: look({ skin: 0x16121b, top: 0x16121b, pants: 0x16121b, eyes: 0xff3a1a, suit: 0, build: 2, muscle: 1 }),
+    scale: 3.3, fly: true, walk: 11, run: 20, flySpd: 17, boost: 34, jump: 30,
+    vigor: 2600, str: 2.6, heft: 16, plow: 0, punchDur: 0.66, color: '#ff3a2a', glow: 0xff2a1a,
+    power: { name: 'Chuva de destroços', desc: 'Pedras em brasa caem do céu', cd: 5 },
+    special: { name: 'Onda de colapso', desc: 'Explode tudo em volta', cd: 6 },
+    dash: { name: 'Avanço', desc: 'Atravessa prédios', cd: 4 },
+    stats: [1, 0.4, 1, 1],
+  },
+];
+export const heroById = (id: string) => HEROES.find((h) => h.id === id) ?? BOSSES.find((h) => h.id === id) ?? HEROES[0];

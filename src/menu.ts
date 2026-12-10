@@ -13,6 +13,7 @@ import { HEROES, heroById } from './titan/heroes';
 import { DEFAULT_DUEL, DIFF_T, type DuelCfg } from './titan/duel';
 import type { OnlineUI } from './titan/lobby';
 import { CHAPTERS, STORY_KEY } from './titan/story';
+import { TOD_T, WEATHER_T } from './titan/weather';
 import { BTN, btnName, pads, capturePad, setPadBind, resetPadBinds } from './pad';
 
 export interface FpsSave { prefs: Prefs; look: Look; loadout: Loadout; cfg: MatchCfg }
@@ -64,7 +65,7 @@ const PAD_ROWS: [number, string][] = [
   [BTN.A, 'Pular · subir'], [BTN.B, 'Agachar · descer'], [BTN.X, 'Soco · recarregar'], [BTN.Y, 'Especial · trocar arma'],
   [BTN.LB, 'Voar · curar'], [BTN.RB, 'Disparada · granada'], [BTN.LT, 'Poder · mirar'], [BTN.RT, 'Soco · atirar'],
   [BTN.LS, 'Correr'], [BTN.RS, 'Agarrar · olhar o corpo'], [BTN.UP, 'Golpe final · lanterna'], [BTN.DOWN, 'Visão noturna'],
-  [BTN.LEFT, 'Inclinar esq.'], [BTN.RIGHT, 'Inclinar dir.'], [BTN.BACK, 'Trocar herói · placar'],
+  [BTN.LEFT, 'Inclinar esq. · câmera lenta'], [BTN.RIGHT, 'Inclinar dir.'], [BTN.BACK, 'Trocar herói · placar'],
 ];
 
 function gunStats(id: string) {
@@ -104,7 +105,7 @@ export const keysHtml = (list: [string[], string][]) => list.map(([k, t]) => `<s
 export const COMBAT_KEYS = KEYS_COMBAT;
 export const KEYS_TITAN: [string[], string][] = [
   [['W', 'A', 'S', 'D'], 'Andar / voar'], [['Espaço'], 'Pular / subir'], [['C'], 'Descer'], [['F'], 'Voar ou pousar'],
-  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'], [['E'], 'Agarrar / arremessar'], [['R'], 'Golpe final (barra cheia)'], [['Tab'], 'Trocar de herói (livre)'],
+  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'], [['E'], 'Agarrar / arremessar'], [['R'], 'Golpe final (barra cheia)'], [['G'], 'Câmera lenta'], [['Tab'], 'Trocar de herói (livre)'],
 ];
 // no controle (nomes dos botões como estão nele: Xbox ou PlayStation)
 const b = (...i: number[]) => i.map((x) => btnName(x));
@@ -112,7 +113,7 @@ const STICKS: [string[], string][] = [[['Analógico esq.'], 'Andar'], [['Analóg
 export const padKeysTitan = (): [string[], string][] => [
   [['Analógico esq.'], 'Andar / voar'], [['Analógico dir.'], 'Olhar'], [b(BTN.A), 'Pular / subir'], [b(BTN.B), 'Descer'], [b(BTN.LB), 'Voar ou pousar'],
   [b(BTN.X, BTN.RT), 'Soco (segure: carregado)'], [b(BTN.LT), 'Poder'], [b(BTN.Y), 'Especial'], [b(BTN.RB), 'Correr / disparada'],
-  [b(BTN.RS), 'Agarrar / arremessar'], [b(BTN.UP), 'Golpe final (barra cheia)'], [b(BTN.BACK), 'Trocar de herói (livre)'], [b(BTN.START), 'Pausa'],
+  [b(BTN.RS), 'Agarrar / arremessar'], [b(BTN.UP), 'Golpe final (barra cheia)'], [b(BTN.LEFT), 'Câmera lenta'], [b(BTN.BACK), 'Trocar de herói (livre)'], [b(BTN.START), 'Pausa'],
 ];
 export const padKeysCombat = (): [string[], string][] => [
   ...STICKS, [b(BTN.LS), 'Correr'], [b(BTN.A), 'Pular'], [b(BTN.B), 'Agachar'], [b(BTN.RT), 'Atirar'], [b(BTN.LT), 'Mirar'],
@@ -457,6 +458,10 @@ export class Menu {
       { label: teams ? 'Inimigos' : 'Adversários', value: () => (c.foes ? `${c.foes} ${c.foes === 1 ? 'bot' : 'bots'}` : 'Nenhum bot'), step: (d) => { c.foes = Math.max(two && !teams ? 0 : 1, Math.min(5, c.foes + d)); } },
       { label: 'Vidas', value: () => `${c.lives}`, step: (d) => { c.lives = Math.max(1, Math.min(5, c.lives + d)); } },
       { label: 'Dificuldade', value: () => DIFF_T[c.diff], step: (d) => { c.diff = wrap(c.diff + d, 3); } },
+    );
+    rows.push(
+      { sec: 'Cenário', label: 'Horário', value: () => TOD_T[(c.tod ?? -1) + 1], step: (d) => { c.tod = wrap((c.tod ?? -1) + 1 + d, TOD_T.length) - 1; } },
+      { label: 'Clima', value: () => WEATHER_T[c.weather ?? 0], step: (d) => { c.weather = wrap((c.weather ?? 0) + d, WEATHER_T.length); } },
     );
     const note = two ? `<p class="mnote">Tela dividida: o jogador 1 joga no teclado e mouse (ou no primeiro controle) e o jogador 2 no controle.${pads.list.length ? '' : ' <b>Ligue um controle e aperte um botão nele.</b>'}${!free && !teams ? ' Um contra o outro.' : ' Os dois do mesmo lado.'}</p>`
       : free ? '<p class="mnote">Sem adversários e sem vidas contadas. Troque de herói a qualquer hora (Tab ou o botão de voltar do controle).</p>' : '';

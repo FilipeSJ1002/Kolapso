@@ -11,6 +11,7 @@ import { raycast } from '../raycast';
 import { SX, SZ, DY, DZ } from '../config';
 import { GLASSY, KIND, K_BEDROCK } from '../materials';
 import type { Car } from '../vehicles';
+import { BossKit } from './boss';
 
 export interface HeroIn {
   mx: number; mz: number; up: boolean; down: boolean; boost: boolean;
@@ -38,6 +39,8 @@ export interface Arena {
   hit(v: Hero, by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string): void;
   shake(k: number, x: number, y: number, z: number): void;
   dist(x: number, y: number, z: number): number;
+  /** título grande na tela (fases do chefe) */
+  announce?(a: string, b: string): void;
 }
 
 /** Altura do quadril acima da sola (em tamanho 1). */
@@ -218,7 +221,10 @@ export class Hero {
     this.lives = 3;
     a.g.render.scene.add(this.body.group);
     if (def.cape != null) this.cape = new Cape(a.g.render.scene, def.cape);
+    if (def.boss) { this.hw = 1.15 * this.sc; this.rad = 1.3 * this.sc; this.kit = new BossKit(this); }
   }
+  /** só o chefe: pele própria, fases e golpes */
+  kit: BossKit | null = null;
 
   get g() { return this.a.g; }
   get feet() { return this.pos.y - (this.flying || this.launched ? 1.6 : FEET) * this.sc; }
@@ -376,7 +382,7 @@ export class Hero {
     this.cdPower -= dt; this.cdSpecial -= dt; this.cdDash -= dt; this.comboT -= dt; this.stun -= dt; this.shield -= dt;
     this.hurtT += dt;
     // fôlego de herói: longe da briga, o corpo se refaz
-    if (this.hurtT > 4) {
+    if (this.hurtT > 4 && !this.kit) {
       this.vigor = Math.min(this.maxVigor, this.vigor + this.maxVigor * 0.04 * dt);
       this.body.heal(dt, 22);
       this.body.blood = Math.min(1, this.body.blood + dt * 0.05);
@@ -386,13 +392,14 @@ export class Hero {
     if (this.caught) { this.caughtUpdate(dt); return; }
     if (this.fin) { this.finUpdate(dt); return; }
     if (this.in.fin && this.meter >= 1 && !this.launched && this.stun <= 0) this.startFin();
+    if (this.kit) { this.flying = true; this.launched = false; }
     const free = !this.launched && this.stun <= 0;
     this.grabLogic(free);
     // ---- voo, pulo ----
     if (free) {
-      if (d.fly && (I.fly || (I.jump && !this.grounded))) { this.flying = !this.flying || I.jump; if (this.flying) this.vel.y = Math.max(this.vel.y, 4); }
+      if (d.fly && !this.kit && (I.fly || (I.jump && !this.grounded))) { this.flying = !this.flying || I.jump; if (this.flying) this.vel.y = Math.max(this.vel.y, 4); }
       else if (I.jump && this.grounded) { this.vel.y = d.jump; this.grounded = false; }
-      if (this.flying && I.down && this.grounded) this.flying = false;
+      if (this.flying && I.down && this.grounded && !this.kit) this.flying = false;
     }
     // ---- vontade de andar ----
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
@@ -496,7 +503,8 @@ export class Hero {
     let fy = this.yaw, tilt = 0;
     if (this.flying) {
       const s = v.length(), hs = Math.hypot(v.x, v.z);
-      const k = smooth(9, 26, s) * (this.punchT >= 0 || this.beam || this.charge > 0 ? 0.25 : 1);
+      // o chefe paira em pé (só inclina um pouco para onde vai)
+      const k = smooth(9, 26, s) * (this.punchT >= 0 || this.beam || this.charge > 0 ? 0.25 : 1) * (this.kit ? 0.12 : 1);
       if (k > 0.01) {
         const vy = Math.atan2(-v.x, -v.z);
         let dd = vy - this.yaw; while (dd > Math.PI) dd -= Math.PI * 2; while (dd < -Math.PI) dd += Math.PI * 2;
@@ -518,8 +526,8 @@ export class Hero {
     const c = Math.cos(this.faceYaw), s = Math.sin(this.faceYaw);
     const pi: PoseIn = {
       pos: this.pos, quat: this.quat, scale: this.sc, dt,
-      lvx: v.x * c - v.z * s, lvz: v.x * s + v.z * c,
-      grounded: this.grounded && !this.flying, fly: this.flying && !this.launched ? 1 : 0, speed: v.length(),
+      lvx: (v.x * c - v.z * s) * (this.kit ? 0.15 : 1), lvz: (v.x * s + v.z * c) * (this.kit ? 0.15 : 1),
+      grounded: this.grounded && !this.flying, fly: this.flying && !this.launched ? 1 : 0, speed: this.kit ? Math.min(3, v.length()) : v.length(),
       punchSide: this.punchSide, punchT: this.punchT, punchKind: this.punchKind, charge: this.charge,
       stomp: this.stompT, throwT: this.throwT, clap: this.clapT, beam: this.beam ? 1 : 0, tumble: this.launched ? 1 : 0,
       dash: this.dashT >= 0 && this.def.id !== 'corisco' ? 1 : 0,
@@ -674,6 +682,8 @@ export class Hero {
   /** `visual`: herói de outro jogador; só a ferida e o empurrão (a vida é o dono quem conta) */
   takeHit(by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string, visual = false) {
     if (!this.alive || this.shield > 0) return;
+    // o chefe: o golpe final dos heróis não leva um terço dele de uma vez
+    if (this.kit && how === 'golpe final') dmg = Math.min(dmg, this.maxVigor * 0.055);
     if (!visual) { this.vigor -= dmg * (this.rageT > 0 ? 0.6 : 1); this.hurtT = 0; }
     if (by) this.lastBy = by;
     const g = this.g, b = this.body, sc = this.sc;
@@ -685,7 +695,7 @@ export class Hero {
     let h = b.rayHit(o.x, o.y, o.z, dir.x, dir.y, dir.z, 7 * sc);
     if (!h) { this.closest(at, _w); _v.subVectors(_w, o).normalize(); h = b.rayHit(o.x, o.y, o.z, _v.x, _v.y, _v.z, 9 * sc); }
     const dd = this.a.dist(at.x, at.y, at.z);
-    if (h && energy > 0.3) {
+    if (h && energy > 0.3 && !this.kit) {
       const res = b.shoot(h, dir.x, dir.y, dir.z, energy, 0.5 + 1.9 * low, g, 0.22, 1 + 2.2 * low, 0.5 + low);
       if (res.cells > 3) g.sfx.flesh(Math.min(1, energy / 12), dd);
       if (res.bone) g.sfx.bone(dd);
@@ -712,11 +722,13 @@ export class Hero {
     // empurrão (o gigante quase não sai do lugar, e só um golpe de verdade o atrapalha)
     const giant = sc > 2;
     if (giant && how !== 'soco') kb *= 0.3;
+    if (this.kit) { kb = Math.min(kb * 0.25, 8); this.stun = 0; }
     this.vel.addScaledVector(dir, kb);
     this.vel.y += kb * 0.2;
     if (visual) { /* o resto vem do dono */ }
-    else if (kb > 20) { this.launched = true; this.launchT = 0; this.flying = false; this.grounded = false; }
+    else if (kb > 20 && !this.kit) { this.launched = true; this.launchT = 0; this.flying = false; this.grounded = false; }
     else if (how === 'soco curto') { /* não atordoa quem segura */ }
+    else if (this.kit) { /* não atordoa */ }
     else if (!giant || kind >= 1) this.stun = Math.max(this.stun, (0.16 + kind * 0.12) * (giant ? 0.5 : 1));
     if (!visual && (kb > 10 || (kind >= 1 && !giant))) { this.punchT = -1; this.charge = 0; this.beam = false; this.clapT = -1; this.stompT = -1; this.dropRock(); }
     if (!visual && (ko || b.dead)) this.die(by);
@@ -901,7 +913,7 @@ export class Hero {
     }
   }
   /** Pancada no chão: cratera, rachaduras em volta e quem está perto voa. */
-  private impact(x: number, y: number, z: number, R: number, cr: number, how: string) {
+  impact(x: number, y: number, z: number, R: number, cr: number, how: string) {
     const g = this.g;
     const res = carve(g, x, y, z, cr, { speed: 16, noise: 0.45, pChance: 0.55, maxP: 500, dust: 20, filter: (m) => KIND[m] !== K_BEDROCK });
     let n = res.count;
@@ -1054,7 +1066,7 @@ export class Hero {
       const dmg = e.maxVigor * 0.22 + 16 * this.might;
       let dir = d.clone().setY(0.35).normalize(), kb = 140;
       if (id === 'aurora') { dir = d.clone().setY(2.2).normalize(); kb = 150; this.a.ring(hp.x, hp.y, hp.z, 14, 0xfff4c0, 0.6); g.render.flash(hp.x, hp.y, hp.z, 700, 0.5); }
-      else if (id === 'colosso' || id === 'rubro') {
+      else if (id === 'colosso' || id === 'rubro' || id === 'kolapso') {
         dir = d.clone().setY(-1.5).normalize(); kb = 110;
         this.impact(p.x, e.feet, p.z, 30 + 8 * sc, 6 + sc * 1.5, 'golpe final');
       } else if (id === 'corisco') { this.a.bolt(p.x, p.z, this); dir = d.clone().setY(0.6).normalize(); kb = 160; }
@@ -1102,7 +1114,7 @@ export class Hero {
     // 1) o inimigo ao alcance (o gigante só um gigante segura)
     let best: Hero | null = null, bd = 1e9;
     for (const e of this.enemies()) {
-      if (e.remote || e.heldBy || e.shield > 0 || (e.sc > 2 && this.sc <= 2)) continue;
+      if (e.remote || e.heldBy || e.shield > 0 || e.kit || (e.sc > 2 && this.sc <= 2)) continue;
       e.closest(c, _w);
       const d = _w.distanceTo(c);
       // de costas também vale, desde que bem perto
@@ -1296,6 +1308,7 @@ export class Hero {
   }
 
   dispose() {
+    this.kit?.dispose();
     this.body.dispose();
     this.cape?.dispose();
   }

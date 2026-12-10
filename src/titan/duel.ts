@@ -16,6 +16,8 @@ import { M, KIND, K_BEDROCK } from '../materials';
 import { carve, dominant } from '../destroy';
 import type { Car } from '../vehicles';
 import { CityLife } from './life';
+import { P } from '../fps/body';
+import { Weather } from './weather';
 import { CHAPTERS, type Line } from './story';
 
 export interface DuelCfg {
@@ -25,6 +27,8 @@ export interface DuelCfg {
   /** escolhas do menu: dois jogadores e o herói do segundo */ split?: boolean; hero2?: string;
   /** aliados em ordem (opcional) */ allyIds?: string[];
   /** modo história: número do capítulo */ story?: number;
+  /** horário: -1 = o do mapa, 0..3 = manhã, meio-dia, pôr do sol, noite, 4 = sorteado */ tod?: number;
+  /** clima: 0 limpo, 1 chuva, 2 temporal, 3 sorteado */ weather?: number;
 }
 export const DEFAULT_DUEL: DuelCfg = { hero: 'aurora', map: 'cidade', mode: 'ffa', foes: 1, allies: 0, lives: 3, diff: 1 };
 export const DIFF_T = ['Fácil', 'Normal', 'Difícil'];
@@ -61,13 +65,13 @@ const addMat = (c: number, o = 1) => new THREE.MeshBasicMaterial({ color: c, tra
 
 /** HUD (DOM), feito uma vez. */
 class Hud {
-  root: HTMLElement; bars: HTMLElement; abil: HTMLElement; feed: HTMLElement; big: HTMLElement; end: HTMLElement; tags: HTMLElement; cross: HTMLElement; mark: HTMLElement; hint: HTMLElement; dlg: HTMLElement;
+  root: HTMLElement; bars: HTMLElement; abil: HTMLElement; feed: HTMLElement; big: HTMLElement; end: HTMLElement; tags: HTMLElement; cross: HTMLElement; mark: HTMLElement; hint: HTMLElement; dlg: HTMLElement; boss: HTMLElement;
   cross2: HTMLElement; count: HTMLElement; loc: HTMLElement[];
   constructor() {
     this.root = document.getElementById('titan') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'titan' }));
-    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tcross c2"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tcount"></div><div class="tbig"></div><div class="tabil"></div><div class="tloc l0"></div><div class="tloc l1"></div><div class="thint"></div><div class="tend" hidden></div><div class="tdlg" hidden></div>';
+    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tcross c2"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tcount"></div><div class="tbig"></div><div class="tabil"></div><div class="tloc l0"></div><div class="tloc l1"></div><div class="thint"></div><div class="tend" hidden></div><div class="tdlg" hidden></div><div class="tboss" hidden><b></b><span></span><i><u></u></i></div>';
     const q = (c: string) => this.root.querySelector('.' + c) as HTMLElement;
-    this.bars = q('tbars'); this.abil = q('tabil'); this.feed = q('tfeed'); this.big = q('tbig'); this.end = q('tend'); this.tags = q('ttags'); this.cross = q('tcross'); this.mark = q('tmark'); this.hint = q('thint'); this.dlg = q('tdlg');
+    this.bars = q('tbars'); this.abil = q('tabil'); this.feed = q('tfeed'); this.big = q('tbig'); this.end = q('tend'); this.tags = q('ttags'); this.cross = q('tcross'); this.mark = q('tmark'); this.hint = q('thint'); this.dlg = q('tdlg'); this.boss = q('tboss');
     this.cross2 = q('c2'); this.count = q('tcount'); this.loc = [q('l0'), q('l1')];
     this.root.hidden = true;
   }
@@ -79,6 +83,7 @@ export class Duel implements Arena {
   me: Hero | null = null;
   brains = new Map<Hero, HeroBrain>();
   gibs: Gibs; sky: Lightning;
+  weather: Weather | null = null;
   private fx: Fx[] = []; private balls: Ball[] = []; private rocks: Rock[] = []; private cars: Thrown[] = [];
   life: CityLife | null = null;
   private beams = new Map<Hero, THREE.Mesh[]>();
@@ -166,6 +171,7 @@ export class Duel implements Arena {
     this.buildBars();
     this.buildAbil();
     this.life = new CityLife(g, ['cidade', 'londres', 'paris', 'ponte'].includes(g.map?.id ?? cfg.map));
+    this.weather = new Weather(g, this.sky, net ? -1 : cfg.tod ?? -1, net ? 0 : cfg.weather ?? 0);
     for (const L of this.locals) { L.look.yaw = L.h.yaw; L.look.pitch = -0.1; }
     g.sfx.setWar(false);
     if (cfg.story != null && CHAPTERS[cfg.story]) {
@@ -496,7 +502,7 @@ export class Duel implements Arena {
   update(dt: number) {
     const net = this.net;
     if (this.paused && !net) { this.camera(0); return; }
-    if (this.talk) { this.talkUpdate(dt); this.camera(dt); this.updateFx(dt); this.hudUpdate(dt); return; }
+    if (this.talk) { for (const h of this.heroes) h.kit?.skin(dt); this.weather?.rainOnly(dt, this.g.render.camera.position); this.talkUpdate(dt); this.camera(dt); this.updateFx(dt); this.hudUpdate(dt); return; }
     if (this.tipT > 0) { this.tipT -= dt; if (this.tipT <= 0) this.hud.hint.textContent = ''; }
     this.time += dt;
     const g = this.g;
@@ -517,6 +523,7 @@ export class Duel implements Arena {
     for (const [h, b] of this.brains) b.update(sdt);
     if (net) for (const h of this.heroes) if (h.remote) net.drive(h);
     for (const h of this.heroes) h.update(sdt);
+    for (const h of this.heroes) h.kit?.tick(sdt);
     if (net) for (const h of this.heroes) if (h.remote) net.correct(h, sdt);
     this.separate();
     this.gibs.update(sdt);
@@ -525,6 +532,7 @@ export class Duel implements Arena {
     this.updateRocks(sdt);
     this.updateCars(sdt);
     this.life?.update(sdt, this.heroes, g.render.camera.position);
+    this.weather?.update(sdt, this.heroes, g.render.camera.position);
     if (this.cine) {
       this.cine.t += sdt;
       if (!this.cine.by.fin || this.cine.t > 3) { this.cine = null; this.hud.root.classList.remove('cine'); }
@@ -721,12 +729,15 @@ export class Duel implements Arena {
       const mid = C.by.chest.clone().lerp(C.v.chest, 0.5);
       const S = Math.max(C.by.sc, C.v.sc);
       let a = Math.atan2(C.v.pos.x - C.by.pos.x, C.v.pos.z - C.by.pos.z) + Math.PI / 2 + C.t * 0.55;
-      let R = 7 + 5 * S, up = 1.5 + 1.2 * S - C.t * 0.6;
+      let R = 7 + 5 * S, up = 1.5 + 1.2 * S - C.t * 0.6, talkH = 0;
       if (C.talk) {
         // conversa: de frente para quem fala (3/4), ou um plano aberto mostrando os dois
         const d = C.by.pos.distanceTo(C.v.pos);
         if (C.by === C.v) {
-          R = 6 + 3.5 * S; up = 1.2 * S;
+          // pela altura de verdade (cabeça e pés): serve do Corisco ao Kolapso
+          const p = C.by.body.pts, hy = p[P.HEAD * 3 + 1], fy = (p[P.ANKL * 3 + 1] + p[P.ANKR * 3 + 1]) / 2, Hh = Math.max(2, hy - fy);
+          mid.set(p[P.HEAD * 3], (hy + fy) / 2, p[P.HEAD * 3 + 2]);
+          R = 5 + Hh * 1.6; up = Hh * 0.12; talkH = Hh;
           // de frente, levemente de lado; se tiver parede, procura o lado livre
           const base = C.by.faceYaw + Math.PI;
           let best = 0, bt = -1;
@@ -747,7 +758,7 @@ export class Duel implements Arena {
       const wh = raycast(this.g.world, mid.x, mid.y, mid.z, to.x, to.y, to.z, tl);
       if (wh) cp.copy(mid).addScaledVector(to, Math.max(2.5 * S, wh.t - 1));
       // quem fala fica no terço de cima (a caixa de texto ocupa a parte de baixo)
-      if (C.talk && C.by === C.v) mid.y -= 1.6 * S;
+      if (C.talk && C.by === C.v) mid.y += talkH * 0.02;
       const k = Math.min(1, C.t * 4);
       V.pos.lerp(cp, k);
       const look = new THREE.Matrix4().lookAt(V.pos, mid, UP);
@@ -773,6 +784,7 @@ export class Duel implements Arena {
   }
 
   // ================= HUD =================
+  announce(a: string, b: string) { this.big(a, b, 2.8); }
   private big(a: string, b: string, t: number) {
     this.hud.big.innerHTML = `<b>${esc(a)}</b>${b ? `<span>${esc(b)}</span>` : ''}`;
     this.hud.big.classList.add('on');
@@ -811,6 +823,14 @@ export class Duel implements Arena {
     this.hud.hint.textContent = this.tipT > 0 ? this.tip : '';
   }
   private hudUpdate(dt: number) {
+    const B = this.heroes.find((h) => h.kit);
+    const be = this.hud.boss;
+    if (!B || !B.alive || this.talk) { if (!be.hidden) be.hidden = true; }
+    else {
+      if (be.hidden) { be.hidden = false; be.querySelector('b')!.textContent = B.def.name; }
+      be.querySelector('span')!.textContent = B.kit!.phase ? ['', 'Fase 2', 'Fase final'][B.kit!.phase] : B.def.title;
+      (be.querySelector('u') as HTMLElement).style.width = `${Math.max(0, B.vigor / B.maxVigor * 100).toFixed(1)}%`;
+    }
     this.bigT -= dt;
     if (this.bigT <= 0) this.hud.big.classList.remove('on');
     let ch = false;
@@ -927,6 +947,7 @@ export class Duel implements Arena {
 
   dispose() {
     this.life?.dispose(); this.life = null;
+    this.weather?.dispose(); this.weather = null;
     for (const h of this.heroes) h.dispose();
     for (const ms of this.beams.values()) for (const m of ms) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
     for (const f of this.fx) { f.m.removeFromParent(); (f.m.material as THREE.Material).dispose(); }
