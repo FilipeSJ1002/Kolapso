@@ -337,7 +337,12 @@ export class Sfx {
     if (!this.ok()) return;
     const t = this.ctx!.currentTime, a = this.att(dist) * (mood ? 1 : 0.7);
     const p = (mood === 2 ? 1.3 : mood === 1 ? 1.12 : 1) * (small ? 1.7 : 1) * (0.94 + Math.random() * 0.12);
-    if (kind === 0) {
+    if (kind >= 4) {
+      // gente: só grita quando se assusta ou voa
+      if (!mood) return;
+      const q = (kind & 1 ? 1.35 : 0.85) * (0.9 + Math.random() * 0.2);
+      this.voice(t, mood === 2 ? 0.7 : 0.4, 'sawtooth', 520 * q, (mood === 2 ? 300 : 430) * q, 1600, 6, 0.22 * a, 7);
+    } else if (kind === 0) {
       const n = mood ? 4 : 2 + ((Math.random() * 2) | 0);
       for (let i = 0; i < n; i++) this.voice(t + i * (mood ? 0.085 : 0.15), 0.07, 'square', 760 * p, 560 * p, 1500, 2.2, 0.32 * a);
       if (mood === 2) this.voice(t + n * 0.085, 0.32, 'square', 880 * p, 1250 * p, 1700, 2.2, 0.34 * a);
@@ -709,6 +714,49 @@ export class Sfx {
     if (!this.ok()) return;
     const t = this.ctx!.currentTime;
     this.burst(t, 1.4, 'bandpass', 3000, 300, 0.9, 0.22, 0.3, 0.6);
+  }
+
+  private sirenN: { g: GainNode; stop: () => void } | null = null;
+  private heliN: { g: GainNode; stop: () => void } | null = null;
+  /** Sirenes ao longe (0 desliga): sobem e descem devagar, duas viaturas fora de fase. */
+  siren(level: number) {
+    if (!this.ctx) return;
+    if (level > 0.01 && !this.sirenN && this.ok()) {
+      this.sirenN = this.loop((c, g) => {
+        const os: OscillatorNode[] = [];
+        for (const [base, rate] of [[760, 0.23], [690, 0.31]]) {
+          const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = base;
+          const l = c.createOscillator(); l.frequency.value = rate; const lg = c.createGain(); lg.gain.value = 260;
+          l.connect(lg); lg.connect(o.frequency);
+          const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.8;
+          o.connect(f); f.connect(g); o.start(); l.start(); os.push(o, l);
+        }
+        return () => os.forEach((o) => o.stop());
+      }, 0.0001);
+    }
+    const n = this.sirenN;
+    if (!n) return;
+    n.g.gain.setTargetAtTime(this.muted || level <= 0.01 ? 0.0001 : 0.05 * level, this.ctx.currentTime, 0.6);
+    if (level <= 0.01) { this.sirenN = null; setTimeout(() => n.stop(), 2500); }
+  }
+  /** Hélice do helicóptero (0 desliga). */
+  heli(level: number) {
+    if (!this.ctx) return;
+    if (level > 0.01 && !this.heliN && this.ok()) {
+      this.heliN = this.loop((c, g) => {
+        const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 55;
+        const l = c.createOscillator(); l.type = 'square'; l.frequency.value = 13;
+        const lg = c.createGain(); lg.gain.value = 0.5; const am = c.createGain(); am.gain.value = 0.5;
+        l.connect(lg); lg.connect(am.gain);
+        const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+        o.connect(f); f.connect(am); am.connect(g); o.start(); l.start();
+        return () => { o.stop(); l.stop(); };
+      }, 0.0001);
+    }
+    const n = this.heliN;
+    if (!n) return;
+    n.g.gain.setTargetAtTime(this.muted || level <= 0.01 ? 0.0001 : 0.12 * level, this.ctx.currentTime, 0.2);
+    if (level <= 0.01) { this.heliN = null; setTimeout(() => n.stop(), 800); }
   }
 
   private loop(make: (c: AudioContext, g: GainNode) => () => void, gain: number) {

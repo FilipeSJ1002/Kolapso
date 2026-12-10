@@ -15,6 +15,7 @@ import { SX, SY, SZ } from '../config';
 import { M, KIND, K_BEDROCK } from '../materials';
 import { carve, dominant } from '../destroy';
 import type { Car } from '../vehicles';
+import { CityLife } from './life';
 
 export interface DuelCfg {
   hero: string; map: string; mode: 'ffa' | 'teams' | 'free'; foes: number; allies: number; lives: number; diff: number;
@@ -76,6 +77,7 @@ export class Duel implements Arena {
   brains = new Map<Hero, HeroBrain>();
   gibs: Gibs; sky: Lightning;
   private fx: Fx[] = []; private balls: Ball[] = []; private rocks: Rock[] = []; private cars: Thrown[] = [];
+  life: CityLife | null = null;
   private beams = new Map<Hero, THREE.Mesh[]>();
   private stopT = 0;
   over = false; paused = false; time = 0;
@@ -160,6 +162,7 @@ export class Duel implements Arena {
     this.hud.count.textContent = '';
     this.buildBars();
     this.buildAbil();
+    this.life = new CityLife(g, ['cidade', 'londres', 'paris', 'ponte'].includes(g.map?.id ?? cfg.map));
     for (const L of this.locals) { L.look.yaw = L.h.yaw; L.look.pitch = -0.1; }
     g.sfx.setWar(false);
     if (free) this.big(this.split ? 'Destruição livre' : mine.name, 'Sem adversários · derrube a cidade inteira', 2.6);
@@ -448,6 +451,7 @@ export class Duel implements Arena {
     this.updateBalls(sdt);
     this.updateRocks(sdt);
     this.updateCars(sdt);
+    this.life?.update(sdt, this.heroes, g.render.camera.position);
     this.updateBeams();
     this.updateFx(sdt);
     for (const r of this.respawnQ) r.t -= dt;
@@ -782,6 +786,7 @@ export class Duel implements Arena {
   }
 
   dispose() {
+    this.life?.dispose(); this.life = null;
     for (const h of this.heroes) h.dispose();
     for (const ms of this.beams.values()) for (const m of ms) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
     for (const f of this.fx) { f.m.removeFromParent(); (f.m.material as THREE.Material).dispose(); }

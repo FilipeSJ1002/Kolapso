@@ -119,6 +119,24 @@ function duck(): Species {
   };
 }
 
+/** Gente da cidade (só nas lutas dos Titãs): corre da briga, voa longe quando pega e levanta tonta. */
+function person(kind: number, shirt: number, pants: number, skin: number, hair: number): Species {
+  const { m, box, put } = model();
+  box(-2, 4, -1, 1, 8, 0, shirt);           // tronco
+  box(-3, 5, -1, -3, 8, 0, shirt); box(2, 5, -1, 2, 8, 0, shirt); // braços
+  put(-3, 4, -1, skin); put(-3, 4, 0, skin); put(2, 4, -1, skin); put(2, 4, 0, skin); // mãos
+  box(-2, 4, -1, 1, 4, 0, pants);           // cinto/quadril
+  box(-1, 9, -1, 0, 9, 0, skin);            // pescoço
+  box(-2, 10, -1, 1, 12, 1, skin);          // cabeça
+  box(-2, 13, -1, 1, 13, 1, hair); box(-2, 11, -1, 1, 12, -1, hair); // cabelo
+  put(-2, 11, 1, 0x1c1a1f); put(1, 11, 1, 0x1c1a1f); // olhos
+  return {
+    id: 'pessoa', kind, geo: meshVox(m, S), legGeo: legGeo(1.6, 4, pants),
+    legs: [{ x: -1, y: 4, z: 0, len: 4, w: 1.6, pair: 0 }, { x: 1, y: 4, z: 0, len: 4, w: 1.6, pair: 1 }],
+    r: 1.1, h: 5.8, walk: 3.6, flee: 12, hop: 0, bob: 0.14, float: 2, swimmer: false, idle: 2, flap: false, base: 0.68,
+  };
+}
+
 // ---------- temporários ----------
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _s = new THREE.Vector3(), _e = new THREE.Euler();
@@ -138,7 +156,9 @@ export class Critters {
   private spat = new WeakMap<Critter, number>();
 
   constructor(public g: Game) {
-    this.species = [chicken(), sheep(), bunny(), duck()];
+    this.species = [chicken(), sheep(), bunny(), duck(),
+      person(4, 0x3a6fd8, 0x2a2f3a, 0xe0b48e, 0x2b1d14), person(5, 0xd84a3a, 0x3b3f4a, 0x8d5a3b, 0x161213),
+      person(6, 0xf1efe8, 0x22324f, 0xc58c64, 0x5a3a1e), person(7, 0x3d9a5a, 0x4a3b2c, 0x6b432c, 0x0e0c0c)];
     const scene = g.render.scene;
     for (const sp of this.species) {
       const b = new THREE.InstancedMesh(sp.geo, this.mat, CAP);
@@ -159,7 +179,7 @@ export class Critters {
     gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.3)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
     const sm = quakeify(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, color: 0x000000, polygonOffset: true, polygonOffsetFactor: -4, fog: true }));
-    this.shadow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), sm, 100);
+    this.shadow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), sm, 260);
     this.shadow.frustumCulled = false; this.shadow.count = 0; this.shadow.renderOrder = 3;
     scene.add(this.shadow);
   }
@@ -251,6 +271,27 @@ export class Critters {
     this.ducklings(area(dk, 2, 18, 186, 44, 220, 16, true));
   }
 
+  /** Povo na rua: gente espalhada no chão mais baixo (as ruas), longe dos telhados. */
+  crowd(n: number, x0 = 20, z0 = 20, x1 = SX - 20, z1 = SZ - 20) {
+    const w = this.g.world, R = Math.random, tops: number[] = [];
+    for (let i = 0; i < 300; i++) { const t = w.topY(Math.floor(x0 + R() * (x1 - x0)), Math.floor(z0 + R() * (z1 - z0))); if (t > 0) tops.push(t); }
+    if (!tops.length) return;
+    tops.sort((a, b) => a - b);
+    const street = tops[Math.floor(tops.length * 0.15)];
+    for (let k = 0, tries = 0; k < n && tries < n * 60; tries++) {
+      const x = x0 + R() * (x1 - x0), z = z0 + R() * (z1 - z0);
+      const ix = Math.floor(x), iz = Math.floor(z), t = w.topY(ix, iz);
+      if (t < 0 || Math.abs(t - street) > 1 || w.get(ix, t, iz) === M.WATER) continue;
+      let clear = true;
+      for (let y = t + 1; y <= t + 5 && clear; y++) if (w.solid(ix, y, iz)) clear = false;
+      if (!clear) continue;
+      const sp = this.species[4 + (k % 4)];
+      const c = this.add(sp, x, t + 1, z, 40, 0xffffff, 0.92 + R() * 0.16);
+      c.state = ST_WALK;
+      k++;
+    }
+  }
+
   /** patinhos atrás da mamãe */
   private ducklings(moms: Critter[]) {
     const dk = this.species[3];
@@ -317,7 +358,7 @@ export class Critters {
     c.swim = false;
     this.voice(c, 2);
     this.g.sfx.boing(this.dist(c));
-    this.g.fx.feathers(c.pos.x, c.pos.y + c.sp.h * 0.5 * c.scale, c.pos.z, c.sp.kind === 1 ? 10 : 5, c.sp.kind === 2 ? 0.9 : 1, c.sp.kind === 2 ? 0.82 : 1, c.sp.kind === 2 ? 0.72 : 1);
+    if (c.sp.kind < 4) this.g.fx.feathers(c.pos.x, c.pos.y + c.sp.h * 0.5 * c.scale, c.pos.z, c.sp.kind === 1 ? 10 : 5, c.sp.kind === 2 ? 0.9 : 1, c.sp.kind === 2 ? 0.82 : 1, c.sp.kind === 2 ? 0.72 : 1);
     if (!wasAir) {
       this.g.stats.launched++;
       this.launchWin.push(this.time);
@@ -432,7 +473,7 @@ export class Critters {
       c.voiceT -= dt; c.hitCd -= dt; c.phase += dt;
       if (c.state === ST_GONE) {
         c.t -= dt;
-        if (c.t <= 0) this.respawn(c);
+        if (c.t <= 0 && c.sp.kind < 4) this.respawn(c);
         continue;
       }
       // pancadas de coisas voando (bola de canhão, bola de demolição, carrinho)
@@ -678,7 +719,7 @@ export class Critters {
 
   // ---------- desenho ----------
   private draw() {
-    const counts = [0, 0, 0, 0], lcounts = [0, 0, 0, 0];
+    const counts = this.species.map(() => 0), lcounts = this.species.map(() => 0);
     let ns = 0;
     const env = this.g.render.matOpaque.envMapIntensity;
     this.mat.envMapIntensity = env;
@@ -725,7 +766,7 @@ export class Critters {
         lm.setColorAt(ii, _c);
       }
       // sombrinha
-      if (!c.swim && ns < 100) {
+      if (!c.swim && ns < 260) {
         const gy = c.state === ST_AIR ? this.groundAt(c.pos.x, c.pos.z, c.pos.y + 0.3) : c.ground;
         if (!isNaN(gy)) {
           const hgt = Math.max(0, c.pos.y - gy);
@@ -735,7 +776,7 @@ export class Critters {
         }
       }
     }
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < this.species.length; k++) {
       const b = this.bodies[k], l = this.legs[k];
       b.count = counts[k]; l.count = lcounts[k];
       b.instanceMatrix.needsUpdate = true; l.instanceMatrix.needsUpdate = true;
