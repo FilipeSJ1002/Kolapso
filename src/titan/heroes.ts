@@ -5,7 +5,7 @@ export interface Ability { name: string; desc: string; cd: number }
 export interface HeroDef {
   id: string; name: string; title: string; desc: string;
   look: Look;
-  /** tamanho (1 = gente; o gigante é 4) */
+  /** tamanho do boneco (0,6 = uma pessoa ao lado dos carros; o gigante é 4,2) */
   scale: number;
   fly: boolean;
   walk: number; run: number; flySpd: number; boost: number; jump: number;
@@ -32,7 +32,7 @@ export const HEROES: HeroDef[] = [
     id: 'aurora', name: 'Aurora', title: 'A Sentinela',
     desc: 'Voa mais rápido que o som, soca como um trem e enxerga em brasa: o olhar dela corta concreto.',
     look: look({ skin: 0xc68a64, hair: 0x2a1d14, top: 0xd2cec4, pants: 0xd2cec4, trim: 0xd6a12c, glove: 0xd6a12c, boot: 0xd6a12c, emblem: 0xd6a12c, eyes: 0xff6a2a, gear: 0xd6a12c }),
-    scale: 1.15, fly: true, walk: 15, run: 34, flySpd: 30, boost: 95, jump: 26,
+    scale: 0.62, fly: true, walk: 15, run: 34, flySpd: 30, boost: 95, jump: 26,
     vigor: 150, str: 1, heft: 1, plow: 30, punchDur: 0.34, color: '#f0c24a', glow: 0xff5a1f,
     power: { name: 'Olhar ardente', desc: 'Segure: dois raios saem dos olhos e cortam tudo', cd: 0 },
     special: { name: 'Estrondo', desc: 'Palma com força: onda de choque que estilhaça vidros e arremessa', cd: 8 },
@@ -54,7 +54,7 @@ export const HEROES: HeroDef[] = [
     id: 'corisco', name: 'Corisco', title: 'O Relâmpago',
     desc: 'Rápido demais para ver. Corre atravessando paredes, distribui dezenas de socos por segundo e chama raios do céu.',
     look: look({ skin: 0x9c6844, hair: 0x1a1412, top: 0x1c2340, pants: 0x1c2340, trim: 0x46e0ff, glove: 0x46e0ff, boot: 0x10131f, emblem: 0x46e0ff, eyes: 0x8af0ff, mask: 2, maskCol: 0x10131f, gear: 0x46e0ff }),
-    scale: 1, fly: false, walk: 24, run: 78, flySpd: 0, boost: 0, jump: 30,
+    scale: 0.56, fly: false, walk: 24, run: 78, flySpd: 0, boost: 0, jump: 30,
     vigor: 105, str: 0.62, heft: 0.8, plow: 34, punchDur: 0.13, color: '#46e0ff', glow: 0x6fe8ff,
     power: { name: 'Rajada', desc: 'Atravessa o inimigo num risco de luz, levando tudo junto', cd: 2.6 },
     special: { name: 'Tempestade', desc: 'Raios caem em volta de onde você mira', cd: 9 },
@@ -65,7 +65,7 @@ export const HEROES: HeroDef[] = [
     id: 'brasa', name: 'Brasa', title: 'A Fornalha',
     desc: 'Voa num rastro de fogo. Atira bolas de fogo que explodem e incendeia tudo em volta quando perde a paciência.',
     look: look({ skin: 0xe0ac84, hair: 0x8a2a10, top: 0x1c1616, pants: 0x1c1616, trim: 0xff6a1a, glove: 0x2a1c18, boot: 0x2a1c18, emblem: 0xff7a22, eyes: 0xffa030, gear: 0xff6a1a }),
-    scale: 1.05, fly: true, walk: 15, run: 30, flySpd: 26, boost: 70, jump: 24,
+    scale: 0.6, fly: true, walk: 15, run: 30, flySpd: 26, boost: 70, jump: 24,
     vigor: 120, str: 0.75, heft: 0.9, plow: 34, punchDur: 0.3, color: '#ff7a2a', glow: 0xff7a22,
     power: { name: 'Bola de fogo', desc: 'Atira uma bola de fogo que explode onde bater', cd: 0.55 },
     special: { name: 'Erupção', desc: 'Explode em chamas em volta de si', cd: 9 },

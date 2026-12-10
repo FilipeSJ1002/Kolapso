@@ -491,7 +491,8 @@ export class Hero {
     }
     // o soco também acerta a cidade
     const fp = c.clone().addScaledVector(ad, reach * 0.85);
-    const r = [1.0, 1.6, 2.2 + 2.4 * ch][kind] * Math.pow(sc, 0.85);
+    // heróis do tamanho de gente batem com força de super-herói: o buraco não encolhe com eles
+    const r = [1.0, 1.6, 2.2 + 2.4 * ch][kind] * Math.max(1, Math.pow(sc, 0.85));
     if (this.anySolid(fp.x, fp.y, fp.z, r)) {
       const res = carve(g, fp.x, fp.y, fp.z, r, { speed: 8 + pow * 7, push: [ad.x * pow * 9, ad.y * pow * 9 + 2, ad.z * pow * 9], noise: 0.35, pChance: 0.6, maxP: 400, dust: 8, filter: (m) => KIND[m] !== K_BEDROCK });
       g.stats.destroyed += res.count;

@@ -48,7 +48,7 @@ interface Rock { b: any; owner: Hero; t: number }
 const ringGeo = new THREE.SphereGeometry(1, 24, 12);
 const discGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
 const boxGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -0.5);
-const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5);
+const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5); // lookAt aponta o +Z para o alvo
 const ballGeo = new THREE.IcosahedronGeometry(1, 1);
 const addMat = (c: number, o = 1) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 
