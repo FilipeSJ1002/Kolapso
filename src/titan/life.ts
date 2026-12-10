@@ -6,6 +6,8 @@ import type { Hero } from './hero';
 import { model, meshVox } from '../voxmodel';
 import { explode } from '../destroy';
 import { SX, SZ } from '../config';
+import { Skyline } from './skyline';
+import { CITY } from '../gen_city';
 
 const _v = new THREE.Vector3();
 
@@ -41,9 +43,12 @@ export class CityLife {
   private heat = 0;
   private lastDestroyed = 0;
 
+  private sky: Skyline | null = null;
   constructor(public g: Game, urban: boolean) {
     this.lastDestroyed = g.stats.destroyed;
     if (urban) g.critters.crowd(70);
+    // na cidade grande, a metrópole continua até o horizonte
+    if (g.map.id === 'cidade') this.sky = new Skyline(g.render.scene, CITY.GY + 1);
   }
 
   update(dt: number, heroes: Hero[], listener: THREE.Vector3) {
@@ -132,6 +137,7 @@ export class CityLife {
   }
 
   dispose() {
+    this.sky?.dispose(); this.sky = null;
     this.removeHeli();
     this.g.sfx.siren(0);
     this.g.movers.length = 0;
