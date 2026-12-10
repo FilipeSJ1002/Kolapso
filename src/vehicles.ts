@@ -559,6 +559,9 @@ export class Vehicles {
     return out.applyQuaternion(car.quat);
   }
 
+  /** Herói levantou o carro: acorda e sai da grade. */
+  grab(car: Car) { this.wake(car); }
+
   private wake(car: Car) {
     if (car.awake || car.dead) return;
     car.awake = true; car.still = 0; car.air = 0;

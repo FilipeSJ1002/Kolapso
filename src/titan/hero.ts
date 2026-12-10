@@ -10,12 +10,13 @@ import { carve, dominant } from '../destroy';
 import { raycast } from '../raycast';
 import { SX, SZ, DY, DZ } from '../config';
 import { GLASSY, KIND, K_BEDROCK } from '../materials';
+import type { Car } from '../vehicles';
 
 export interface HeroIn {
   mx: number; mz: number; up: boolean; down: boolean; boost: boolean;
   punch: boolean; power: boolean;
   /** bordas (valem um quadro) */
-  jump: boolean; special: boolean; dash: boolean; fly: boolean;
+  grab?: boolean; jump: boolean; special: boolean; dash: boolean; fly: boolean;
 }
 export const blankIn = (): HeroIn => ({ mx: 0, mz: 0, up: false, down: false, boost: false, punch: false, power: false, jump: false, special: false, dash: false, fly: false });
 
@@ -27,6 +28,8 @@ export interface Arena {
   streak(a: THREE.Vector3, b: THREE.Vector3, color: number, w?: number): void;
   fireball(o: THREE.Vector3, d: THREE.Vector3, owner: Hero): void;
   rock(b: unknown, owner: Hero): void;
+  /** carro arremessado (machuca quem acertar e abre buraco no que bater) */
+  thrown(car: Car, owner: Hero): void;
   bolt(x: number, z: number, owner: Hero): void;
   ko(v: Hero, by: Hero | null): void;
   /** todo dano passa por aqui (no online, cada um é dono da própria vida) */
@@ -179,6 +182,9 @@ export class Hero {
   dashDir = new THREE.Vector3();
   private dashHit = new Set<number>();
   private rockB: any = null;
+  /** agarrado: quem eu seguro, quem me segura, carro levantado e o pedaço de prédio levantado com o botão de agarrar */
+  held: Hero | null = null; heldBy: Hero | null = null; car: Car | null = null; private lifted = false;
+  gripT = 0; escape = 0; private wasPunchHeld = false;
   private boomed = false;
   private stepCool = 0;
   landV = 0;
@@ -245,7 +251,7 @@ export class Hero {
     this.flying = false; this.grounded = false;
     this.punchT = -1; this.charge = 0; this.beam = false; this.stompT = this.throwT = this.clapT = this.dashT = -1;
     this.energy = 1; this.cdPower = this.cdSpecial = this.cdDash = 0;
-    this.rockB = null;
+    this.rockB = null; this.letGo();
     this.orient(1);
     this.poseUpdate(1 / 60);
   }
@@ -261,7 +267,7 @@ export class Hero {
   }
 
   /** Atravessa o que estiver na frente (cacos voam no sentido do movimento). */
-  private plow(sp: number) {
+  plow(sp: number) {
     const v = this.vel, sc = this.sc, g = this.g;
     const dx = v.x / sp, dy = v.y / sp, dz = v.z / sp;
     const fl = this.flying || this.launched;
@@ -309,7 +315,8 @@ export class Hero {
     const sp = v.length();
     // voando, qualquer embalo já quebra a parede (devagar, só um pedaço)
     const thr = this.launched ? 12 : this.dashT >= 0 ? 10 : this.flying && this.def.fly ? 9 : this.def.plow > 0 ? this.def.plow : 1.5;
-    if (sp > thr) this.plow(sp);
+    // segurando alguém, quem abre o buraco é o corpo dele (vai na frente)
+    if (sp > thr && !this.held) this.plow(sp);
     const steps = Math.min(14, Math.max(1, Math.ceil(v.length() * dt / 0.4)));
     const h = dt / steps;
     const sc = this.sc, F = (this.flying || this.launched ? 1.6 : FEET) * sc;
@@ -369,7 +376,9 @@ export class Hero {
       this.body.blood = Math.min(1, this.body.blood + dt * 0.05);
     }
     this.body.blood = Math.max(0.3, this.body.blood);
+    if (this.heldBy) { this.heldUpdate(dt); return; }
     const free = !this.launched && this.stun <= 0;
+    this.grabLogic(free);
     // ---- voo, pulo ----
     if (free) {
       if (d.fly && (I.fly || (I.jump && !this.grounded))) { this.flying = !this.flying || I.jump; if (this.flying) this.vel.y = Math.max(this.vel.y, 4); }
@@ -505,7 +514,8 @@ export class Hero {
       punchSide: this.punchSide, punchT: this.punchT, punchKind: this.punchKind, charge: this.charge,
       stomp: this.stompT, throwT: this.throwT, clap: this.clapT, beam: this.beam ? 1 : 0, tumble: this.launched ? 1 : 0,
       dash: this.dashT >= 0 && this.def.id !== 'corisco' ? 1 : 0,
-      aimPitch: this.pitch, hurt: this.stun > 0 ? 1 : 0,
+      aimPitch: this.pitch, hurt: this.stun > 0 || this.heldBy ? 1 : 0,
+      carry: this.held ? 2 : this.car || (this.lifted && this.rockB) ? 1 : 0,
     };
     this.pose.update(this.body, pi);
   }
@@ -683,6 +693,13 @@ export class Hero {
         if (h2) b.shoot(h2, dir.x, dir.y, dir.z, 70, 3.2, g, 0.35, 4, 1.5);
       }
     }
+    // agarrado: só o golpe carregado arranca das mãos de quem segura
+    if (this.heldBy && !visual) {
+      if (kind < 2) { kb = 0; this.stun = Math.max(this.stun, 0.2); if (!ko) return; }
+      else this.letGo();
+    }
+    // quem leva um golpe forte solta o que estava segurando
+    if (!visual && kind >= 1 && (this.held || this.car || this.lifted)) this.letGo();
     // empurrão (o gigante quase não sai do lugar, e só um golpe de verdade o atrapalha)
     const giant = sc > 2;
     if (giant && how !== 'soco') kb *= 0.3;
@@ -690,6 +707,7 @@ export class Hero {
     this.vel.y += kb * 0.2;
     if (visual) { /* o resto vem do dono */ }
     else if (kb > 20) { this.launched = true; this.launchT = 0; this.flying = false; this.grounded = false; }
+    else if (how === 'soco curto') { /* não atordoa quem segura */ }
     else if (!giant || kind >= 1) this.stun = Math.max(this.stun, (0.16 + kind * 0.12) * (giant ? 0.5 : 1));
     if (!visual && (kb > 10 || (kind >= 1 && !giant))) { this.punchT = -1; this.charge = 0; this.beam = false; this.clapT = -1; this.stompT = -1; this.dropRock(); }
     if (!visual && (ko || b.dead)) this.die(by);
@@ -702,7 +720,7 @@ export class Hero {
     this.deaths++; this.lives--;
     this.deathsBy.push((by ?? this.lastBy)?.netId ?? '');
     if (by && by !== this) by.kills++;
-    this.beam = false; this.dropRock();
+    this.beam = false; this.dropRock(); this.letGo();
     this.body.kill('nocaute');
     this.ragdoll = new Ragdoll(this.body, this.pose.prev, 1 / 60);
     const v = this.vel;
@@ -942,7 +960,152 @@ export class Hero {
     this.rockB = null;
     this.g.sfx.whoosh();
   }
-  private dropRock() { this.rockB = null; if (this.throwT >= 0) this.throwT = -1; }
+  private dropRock() { this.rockB = null; this.lifted = false; if (this.throwT >= 0) this.throwT = -1; }
+
+  // ================= agarrar =================
+  /** Solta tudo (sem arremessar). */
+  letGo() {
+    const h = this.held;
+    if (h) { h.heldBy = null; h.stun = Math.max(h.stun, 0.3); this.held = null; }
+    if (this.heldBy) { if (this.heldBy.held === this) this.heldBy.held = null; this.heldBy = null; }
+    this.car = null;
+    if (this.lifted) { this.rockB = null; this.lifted = false; }
+  }
+  private grabLogic(free: boolean) {
+    if (this.held && (!this.held.alive || this.held.heldBy !== this)) this.held = null;
+    if (this.car?.dead) this.car = null;
+    if (this.lifted && !this.rockB) this.lifted = false;
+    if (this.car) this.holdCar();
+    if (this.lifted && this.rockB) this.holdRock();
+    if (this.held) this.carryHero();
+    if (!this.in.grab || !free || this.punchT >= 0 || this.throwT >= 0 || this.stompT >= 0 || this.dashT >= 0) return;
+    if (this.held || this.car || this.lifted) { this.throwHeld(); return; }
+    const c = this.chest.clone(), ad = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    // 1) o inimigo ao alcance (o gigante só um gigante segura)
+    let best: Hero | null = null, bd = 1e9;
+    for (const e of this.enemies()) {
+      if (e.remote || e.heldBy || e.shield > 0 || (e.sc > 2 && this.sc <= 2)) continue;
+      e.closest(c, _w);
+      const d = _w.distanceTo(c);
+      // de costas também vale, desde que bem perto
+      if (d > this.reach() + e.rad + 0.8 || (_w.sub(c).dot(ad) < -0.2 * d && d > this.reach() * 0.8)) continue;
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (best) {
+      this.held = best; best.heldBy = this; best.gripT = 0; best.escape = 0;
+      best.punchT = -1; best.charge = 0; best.beam = false; best.launched = false; best.dropRock(); best.letGoOwn();
+      this.g.sfx.thud(0.8, this.a.dist(c.x, c.y, c.z));
+      this.a.ring(_w.x, _w.y, _w.z, 1.5, 0xffffff, 0.2);
+      return;
+    }
+    // 2) um carro por perto
+    const V = this.g.vehicles;
+    let car: Car | null = null; bd = 1e9;
+    for (const k of V.list) {
+      if (k.dead || k.m.mount) continue;
+      const d = k.pos.distanceTo(c) - k.radius;
+      if (d < Math.max(2.6, this.reach() * 0.9) && d < bd) { bd = d; car = k; }
+    }
+    if (car) { this.car = car; V.grab(car); this.g.sfx.crack(0.7, this.a.dist(c.x, c.y, c.z)); return; }
+    // 3) arranca um pedaço do que estiver na frente
+    this.grabRock();
+    if (this.rockB) this.lifted = true;
+  }
+  /** Solta só o que estava nas próprias mãos (quando é agarrado). */
+  letGoOwn() { if (this.held) { this.held.heldBy = null; this.held = null; } this.car = null; if (this.lifted) { this.rockB = null; this.lifted = false; } }
+  private overhead(out: THREE.Vector3, lift: number) {
+    const f0 = this.pose.fist[0], f1 = this.pose.fist[1];
+    return out.set((f0.x + f1.x) / 2, Math.max(f0.y, f1.y) + lift, (f0.z + f1.z) / 2);
+  }
+  private holdCar() {
+    const car = this.car!;
+    this.overhead(_w, car.half.y * 0.9);
+    _v.subVectors(_w, car.pos);
+    car.vel.copy(_v.multiplyScalar(14).clampLength(0, 120)).add(this.vel);
+    car.ang.multiplyScalar(0.6);
+    car.ang.y += (this.yaw - Math.atan2(-car.quat.y, car.quat.w) * 2) * 0.02;
+    car.still = 0;
+  }
+  /** Leva o agarrado na frente do peito (e voando, ele vai abrindo caminho no que bater). */
+  private carryHero() {
+    const e = this.held!;
+    const cp = this.flying ? Math.cos(this.pitch) : 1;
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw) * cp, this.flying ? Math.sin(this.pitch) : 0, -Math.cos(this.yaw) * cp);
+    e.pos.copy(this.chest).addScaledVector(fwd, this.rad + e.rad * 0.9);
+    if (!this.flying) e.pos.y = Math.max(e.pos.y, this.feet + FEET * e.sc);
+    e.vel.copy(this.vel);
+    e.faceYaw = e.yaw = this.yaw + Math.PI;
+    const sp = this.vel.length();
+    if (sp > 14) {
+      const before = e.plowed;
+      e.plow(sp);
+      const n = e.plowed - before;
+      // o freio da parede vale para os dois
+      if (n > 0) this.vel.copy(e.vel);
+      // jogado contra a parede: dói
+      if (n > 0 && !e.remote) {
+        e.vigor -= Math.min(6, n * 0.03) * this.might; e.hurtT = 0;
+        if (n > 25) { this.a.shake(Math.min(0.6, n / 250), e.pos.x, e.pos.y, e.pos.z); this.g.fx.sparks(e.pos.x, e.pos.y, e.pos.z, 8, -fwd.x, -fwd.y, -fwd.z, 16, 1); }
+        if (e.vigor <= 0) { this.held = null; e.heldBy = null; e.die(this); }
+      }
+    }
+  }
+  /** Enquanto agarrado: vai junto e pode se soltar apertando soco várias vezes. */
+  private heldUpdate(dt: number) {
+    const by = this.heldBy!;
+    this.gripT += dt;
+    const p = this.in.punch;
+    const jab = (p && !this.wasPunchHeld) || (!this.isPlayer && Math.random() < dt * 2.2);
+    if (p && !this.wasPunchHeld) this.escape += 0.17;
+    if (!this.isPlayer) this.escape += dt * 0.38;
+    // agarrado, ainda dá soco curto na cara de quem segura (a briga continua no ar)
+    if (jab && by.alive) {
+      const hp = by.chest.clone().lerp(this.chest, 0.35);
+      const dir = _v.subVectors(by.pos, this.pos).normalize();
+      this.punchSide = 1 - this.punchSide; this.punchKind = 0; this.punchT = 0.2; this.struck = true;
+      this.a.hit(by, this, 4 * this.might, dir.clone(), 0, 0, hp, 'soco curto');
+      this.g.fx.sparks(hp.x, hp.y, hp.z, 6, -dir.x, -dir.y, -dir.z, 12, 1);
+      this.g.sfx.thud(0.7, this.a.dist(hp.x, hp.y, hp.z));
+      this.a.shake(0.08, hp.x, hp.y, hp.z);
+    }
+    if (this.punchT >= 0) { this.punchT += dt / 0.3; if (this.punchT >= 1) this.punchT = -1; }
+    this.wasPunchHeld = p;
+    if (!by.alive || by.held !== this || this.gripT > 3.2 || this.escape >= 1) {
+      this.heldBy = null; if (by.held === this) by.held = null;
+      // se solta empurrando
+      _v.subVectors(this.pos, by.pos).setY(0).normalize();
+      this.vel.addScaledVector(_v, 18); this.vel.y += 6;
+      by.stun = Math.max(by.stun, 0.35);
+      this.shield = Math.max(this.shield, 0.4);
+    } else this.stun = Math.max(this.stun, 0.1);
+    this.flying = false; this.grounded = false;
+    this.orient(dt);
+    this.poseUpdate(dt);
+    this.body.update(dt, this.g);
+    this.cape?.update(this.body.pts, this.sc, this.vel, dt, this.body.group.visible);
+  }
+  private throwHeld() {
+    const ad = this.aimDir(_v, this.chest).clone();
+    ad.y += 0.12; ad.normalize();
+    this.punchSide = 1; this.punchKind = 2; this.punchT = 0.3; this.struck = true; this.lunge = null;
+    const dd = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
+    this.g.sfx.whoosh();
+    if (this.held) {
+      const e = this.held; this.held = null; e.heldBy = null;
+      e.shield = 0;
+      const kb = Math.min(150, (70 + 40 * this.might) / Math.sqrt(Math.max(0.3, e.mass) / Math.max(0.3, this.mass * 0.6)));
+      this.a.hit(e, this, 12 * this.might, ad, Math.max(60, kb), 2, e.chest.clone(), 'arremesso');
+      this.a.shake(0.3, e.pos.x, e.pos.y, e.pos.z);
+    } else if (this.car) {
+      const car = this.car; this.car = null;
+      car.vel.copy(ad).multiplyScalar(70 + 25 * this.might).add(this.vel);
+      car.ang.set((Math.random() - .5) * 5, (Math.random() - .5) * 3, (Math.random() - .5) * 5);
+      this.a.thrown(car, this);
+    } else if (this.rockB) {
+      this.release(); this.lifted = false;
+    }
+    this.g.sfx.thud(0.6, dd);
+  }
 
   private startDash() {
     const ad = this.aimDir(_v, this.chest);

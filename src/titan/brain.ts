@@ -12,12 +12,13 @@ export class HeroBrain {
   private retreat = 0; private punchHold = 0; private beamT = 0; private powerHold = 0;
   private aimErr = new THREE.Vector3();
   private errT = 0;
+  private holding = 0;
 
   constructor(public h: Hero, public diff: number) {}
 
   update(dt: number) {
     const h = this.h, I = h.in;
-    I.jump = I.special = I.dash = I.fly = false;
+    I.jump = I.special = I.dash = I.fly = I.grab = false;
     if (!h.alive) { I.punch = I.power = false; I.mx = I.mz = 0; return; }
     this.retarget -= dt; this.think -= dt; this.strafeT -= dt; this.retreat -= dt; this.punchHold -= dt; this.beamT -= dt; this.powerHold -= dt; this.errT -= dt;
     const foes = h.enemies();
@@ -78,6 +79,16 @@ export class HeroBrain {
     }
     if (this.think > 0) return;
     this.think = [0.32, 0.2, 0.12][diff] ?? 0.2;
+    // ---- agarrar e arremessar ----
+    if (h.held || h.car) {
+      this.holding += this.think;
+      if (h.held && Math.random() < 0.5) this.punchHold = 0.05;
+      if (this.holding > 0.7 + Math.random() * 1.2) { I.grab = true; this.holding = 0; }
+      return;
+    }
+    this.holding = 0;
+    if (!h.heldBy && dist < reach * 1.15 && Math.random() < 0.07 * aggr) { I.grab = true; return; }
+    if (!h.heldBy && dist > 14 && dist < 70 && Math.random() < 0.05 * aggr && h.g.vehicles.list.some((c) => !c.dead && !c.m.mount && c.pos.distanceTo(h.chest) < c.radius + h.reach())) { I.grab = true; return; }
     // ---- golpes ----
     if (dist < reach * 1.25 + 6 && this.punchHold <= 0 && Math.random() < aggr) {
       const charge = d.id !== 'corisco' && (t.stun > 0 || t.launched || Math.random() < 0.12);

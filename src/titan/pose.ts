@@ -13,6 +13,8 @@ export interface PoseIn {
   punchSide: number; punchT: number; punchKind: number; charge: number;
   stomp: number; throwT: number; clap: number; beam: number; tumble: number; dash: number;
   aimPitch: number;
+  /** carregando: 1 algo acima da cabeça, 2 alguém agarrado na frente */
+  carry?: number;
   hurt: number;
 }
 
@@ -117,6 +119,8 @@ export class HeroPose {
         const up = [sd * 0.45, 3.3, 0.35], fwd = [sd * 0.35, 1.9, -2.0];
         h.copy(c < 0.45 ? lerp3(_w, guard, up, ease(c / 0.3)) : lerp3(_w, up, fwd, ease((c - 0.45) / 0.15)));
       }
+      if (s.carry === 1) h.set(sd * 0.5, 3.25, 0.25);
+      else if (s.carry === 2) h.set(sd * 0.42, 1.45, -1.25);
       // pisão: braços abertos para equilibrar
       if (s.stomp >= 0 && s.stomp < 0.7) h.lerp(_w.set(sd * 1.7, 1.2, -0.2), ease(s.stomp / 0.3) * (1 - ease((s.stomp - 0.55) / 0.15)));
       // soco

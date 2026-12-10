@@ -563,6 +563,7 @@ function padTitan(i: number, p: Pad, dt: number) {
   padMouseSet(i, 2, p.down(BTN.LT));
   if (p.hit(BTN.Y)) d.keyDown('KeyQ', i);
   if (p.hit(BTN.LB)) d.keyDown('KeyF', i);
+  if (p.hit(BTN.RS)) d.keyDown('KeyE', i);
   if (p.hit(BTN.BACK)) d.keyDown('Tab', i);
 }
 const fakeKey = (code: string) => ({ code, preventDefault() { /* nada */ } }) as unknown as KeyboardEvent;
@@ -756,8 +757,8 @@ function setDuelKeys() {
   if (!duel) return;
   duel.keyNames = (i) => {
     const p = padOf(i);
-    if (p && (i > 0 || pads.active)) return { punch: `${btnName(BTN.X, p.ps)}/${btnName(BTN.RT, p.ps)}`, power: btnName(BTN.LT, p.ps), special: btnName(BTN.Y, p.ps), dash: btnName(BTN.RB, p.ps), fly: btnName(BTN.LB, p.ps), swap: btnName(BTN.BACK, p.ps) };
-    return { punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab' };
+    if (p && (i > 0 || pads.active)) return { punch: `${btnName(BTN.X, p.ps)}/${btnName(BTN.RT, p.ps)}`, power: btnName(BTN.LT, p.ps), special: btnName(BTN.Y, p.ps), dash: btnName(BTN.RB, p.ps), fly: btnName(BTN.LB, p.ps), swap: btnName(BTN.BACK, p.ps), grab: btnName(BTN.RS, p.ps) };
+    return { punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab', grab: 'E' };
   };
   duel.buildAbil();
 }

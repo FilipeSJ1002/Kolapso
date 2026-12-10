@@ -12,7 +12,9 @@ import { Lightning } from '../forces';
 import { explode } from '../destroy';
 import { raycast } from '../raycast';
 import { SX, SY, SZ } from '../config';
-import { M } from '../materials';
+import { M, KIND, K_BEDROCK } from '../materials';
+import { carve, dominant } from '../destroy';
+import type { Car } from '../vehicles';
 
 export interface DuelCfg {
   hero: string; map: string; mode: 'ffa' | 'teams' | 'free'; foes: number; allies: number; lives: number; diff: number;
@@ -44,6 +46,7 @@ export interface Local {
 }
 interface Ball { m: THREE.Mesh; p: THREE.Vector3; v: THREE.Vector3; owner: Hero; t: number }
 interface Rock { b: any; owner: Hero; t: number }
+interface Thrown { car: Car; owner: Hero; t: number; hit: Set<number> }
 
 const ringGeo = new THREE.SphereGeometry(1, 24, 12);
 const discGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -72,7 +75,7 @@ export class Duel implements Arena {
   me: Hero | null = null;
   brains = new Map<Hero, HeroBrain>();
   gibs: Gibs; sky: Lightning;
-  private fx: Fx[] = []; private balls: Ball[] = []; private rocks: Rock[] = [];
+  private fx: Fx[] = []; private balls: Ball[] = []; private rocks: Rock[] = []; private cars: Thrown[] = [];
   private beams = new Map<Hero, THREE.Mesh[]>();
   private stopT = 0;
   over = false; paused = false; time = 0;
@@ -269,6 +272,45 @@ export class Duel implements Arena {
     this.g.sfx.whoosh();
   }
   rock(b: unknown, owner: Hero) { this.rocks.push({ b, owner, t: 0 }); }
+  thrown(car: Car, owner: Hero) { this.cars.push({ car, owner, t: 0, hit: new Set() }); }
+  /** Carros arremessados: atropelam heróis e furam paredes até perder o embalo. */
+  private updateCars(dt: number) {
+    const g = this.g;
+    for (const r of this.cars) {
+      r.t += dt;
+      const car = r.car, s = car.vel.length();
+      if (car.dead || r.t > 4 || (s < 12 && r.t > 0.3)) { r.t = 99; continue; }
+      for (const e of r.owner.enemies()) {
+        if (r.hit.has(e.id)) continue;
+        e.closest(car.pos, _w);
+        if (_w.distanceTo(car.pos) > car.radius * 0.8 + e.rad) continue;
+        r.hit.add(e.id);
+        const dir = car.vel.clone().normalize(); dir.y += 0.25; dir.normalize();
+        this.hit(e, r.owner, 24 + s * 0.2, dir, Math.min(120, s * 0.8 / Math.sqrt(e.mass) + 18), 2, _w.clone(), 'carro');
+        this.hitStop(0.08); this.shake(0.4, _w.x, _w.y, _w.z);
+        g.sfx.hit(2, 1.2, this.dist(_w.x, _w.y, _w.z));
+        car.vel.multiplyScalar(0.55);
+      }
+      // parede no caminho: o carro abre caminho e perde embalo
+      if (s > 18) {
+        const R = car.radius * 0.75, p = car.pos;
+        const ax = p.x + car.vel.x / s * R * 0.6, ay = p.y + car.vel.y / s * R * 0.6, az = p.z + car.vel.z / s * R * 0.6;
+        const w = g.world;
+        let solid = false;
+        for (let y = Math.floor(ay - R); y <= ay + R && !solid; y += 2) for (let z = Math.floor(az - R); z <= az + R && !solid; z += 2) for (let x = Math.floor(ax - R); x <= ax + R; x += 2) if (w.solid(x, y, z)) { solid = true; break; }
+        if (solid) {
+          const res = carve(g, ax, ay, az, R, { speed: 6 + s * 0.2, push: [car.vel.x * 0.3, 2, car.vel.z * 0.3], noise: 0.35, pChance: 0.5, maxP: 220, dust: 6, filter: (m) => KIND[m] !== K_BEDROCK });
+          if (res.count) {
+            g.stats.destroyed += res.count;
+            g.sfx.hit(dominant(res), Math.min(1.3, 0.4 + res.count / 60), this.dist(ax, ay, az));
+            this.shake(Math.min(0.5, res.count / 200), ax, ay, az);
+            car.vel.multiplyScalar(Math.max(0.6, 1 - res.count * 0.0025));
+          }
+        }
+      }
+    }
+    this.cars = this.cars.filter((x) => x.t < 99);
+  }
   bolt(x: number, z: number, owner: Hero) {
     const top = this.top(x, z);
     this.sky.fire(x, top, z, 1.4);
@@ -369,7 +411,7 @@ export class Duel implements Arena {
     I.up = k.has('Space'); I.down = k.has('KeyC') || k.has('ControlLeft');
     I.boost = k.has('ShiftLeft') || k.has('ShiftRight');
     I.punch = L.mouseL; I.power = L.mouseR;
-    I.jump = E.has('Space'); I.special = E.has('KeyQ') || E.has('KeyE'); I.fly = E.has('KeyF');
+    I.jump = E.has('Space'); I.special = E.has('KeyQ'); I.grab = E.has('KeyE'); I.fly = E.has('KeyF');
     I.dash = E.has('ShiftLeft') || E.has('ShiftRight');
     E.clear();
     L.look.pitch = Math.max(-1.45, Math.min(1.45, L.look.pitch));
@@ -405,6 +447,7 @@ export class Duel implements Arena {
     this.sky.update(sdt);
     this.updateBalls(sdt);
     this.updateRocks(sdt);
+    this.updateCars(sdt);
     this.updateBeams();
     this.updateFx(sdt);
     for (const r of this.respawnQ) r.t -= dt;
@@ -422,7 +465,7 @@ export class Duel implements Arena {
     const L = this.heroes;
     for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
       const a = L[i], b = L[j];
-      if (!a.alive || !b.alive) continue;
+      if (!a.alive || !b.alive || a.held === b || b.held === a) continue;
       const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), min = a.hw + b.hw;
       if (d >= min || d < 1e-4) continue;
       if (a.feet > b.top || b.feet > a.top) continue;
@@ -628,13 +671,13 @@ export class Duel implements Arena {
     }).join('');
   }
   /** Teclas (ou botões) das habilidades de cada jogador. */
-  keyNames: (i: number) => { punch: string; power: string; special: string; dash: string; fly: string; swap: string } = () =>
-    ({ punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab' });
+  keyNames: (i: number) => { punch: string; power: string; special: string; dash: string; fly: string; swap: string; grab: string } = () =>
+    ({ punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab', grab: 'E' });
   buildAbil() {
     const s = (key: string, a: { name: string }, id: string) => `<div class="ta" data-a="${id}"><kbd>${esc(key)}</kbd><b>${esc(a.name)}</b><i></i></div>`;
     const html = (L: Local) => {
       const d = L.h.def, K = this.keyNames(L.i);
-      return `<div class="ta"><kbd>${esc(K.punch)}</kbd><b>Soco · segure para carregar</b></div>${s(K.power, d.power, 'p')}${s(K.special, d.special, 's')}${s(K.dash, d.dash, 'd')}${d.fly ? `<div class="ta"><kbd>${esc(K.fly)}</kbd><b>Voar / pousar</b></div>` : ''}${this.free && !this.net ? `<div class="ta"><kbd>${esc(K.swap)}</kbd><b>Trocar de herói</b></div>` : ''}`;
+      return `<div class="ta"><kbd>${esc(K.punch)}</kbd><b>Soco · segure para carregar</b></div>${s(K.power, d.power, 'p')}${s(K.special, d.special, 's')}${s(K.dash, d.dash, 'd')}<div class="ta"><kbd>${esc(K.grab)}</kbd><b>Agarrar · arremessar</b></div>${d.fly ? `<div class="ta"><kbd>${esc(K.fly)}</kbd><b>Voar / pousar</b></div>` : ''}${this.free && !this.net ? `<div class="ta"><kbd>${esc(K.swap)}</kbd><b>Trocar de herói</b></div>` : ''}`;
     };
     // só mexe no que mudou (trocar entre teclado e controle chama isto várias vezes)
     const put = (e: HTMLElement, h: string) => { if (e.dataset.h !== h) { e.innerHTML = h; e.dataset.h = h; } };
