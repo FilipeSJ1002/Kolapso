@@ -40,7 +40,7 @@ export class HeroPose {
     this.airS = sm(this.airS, s.grounded ? 0 : 1, 8, dt);
     this.tumS = sm(this.tumS, s.tumble, 10, dt);
     this.beamS = sm(this.beamS, s.beam, 10, dt);
-    const L = this.L;
+    const L = this.L, F = b.frame;
     const put = (k: number, v: THREE.Vector3) => { L[k * 3] = v.x; L[k * 3 + 1] = v.y; L[k * 3 + 2] = v.z; };
     const get = (k: number, v: THREE.Vector3) => v.set(L[k * 3], L[k * 3 + 1], L[k * 3 + 2]);
     const spd = s.grounded ? Math.hypot(s.lvx, s.lvz) : 0;
@@ -57,11 +57,11 @@ export class HeroPose {
     const bob = -Math.abs(Math.sin(this.phase)) * 0.12 * amp + (1 - this.airS) * Math.sin(t * 2.2) * 0.03 * (1 - amp);
     const crouch = s.stomp > 0 && s.stomp < 0.55 ? 0 : 0.12 * (1 - amp) * (1 - fl);
     _v.set(0, bob - crouch, 0); put(P.ROOT, _v);
-    put(P.HIPL, _w.set(-0.3, bob - crouch - 0.2, 0)); put(P.HIPR, _w.set(0.3, bob - crouch - 0.2, 0));
+    put(P.HIPL, _w.set(-F.hip, bob - crouch - 0.2, 0)); put(P.HIPR, _w.set(F.hip, bob - crouch - 0.2, 0));
     put(P.WAIST, _w.set(0, bob - crouch + 0.3, 0));
     // inclinação: corre curvado, dá o soco girando o tronco
     const ps = s.punchSide ? 1 : -1;
-    let twist = 0, lean = 0.12 + 0.35 * this.runS * Math.min(1, spd / 30) + s.dash * 0.4;
+    let twist = 0, lean = 0.12 + 0.2 * F.b + 0.35 * this.runS * Math.min(1, spd / 30) + s.dash * 0.4;
     if (s.punchT >= 0) {
       const k = s.punchT < 0.35 ? ease(s.punchT / 0.35) : 1 - ease((s.punchT - 0.55) / 0.45);
       twist = -ps * 0.45 * k + ps * 0.3 * s.charge; lean += 0.15 * k;
@@ -74,11 +74,11 @@ export class HeroPose {
     _e.set(-lean, twist, Math.sin(this.phase) * 0.05 * amp, 'YXZ');
     _q.setFromEuler(_e);
     const W = get(P.WAIST, new THREE.Vector3());
-    put(P.NECK, _v.set(0, 1.5, 0).applyQuaternion(_q).add(W));
-    const SHL = _v.set(-0.78, 1.3, 0).applyQuaternion(_q).add(W).clone(); put(P.SHL, SHL);
-    const SHR = _v.set(0.78, 1.3, 0).applyQuaternion(_q).add(W).clone(); put(P.SHR, SHR);
+    put(P.NECK, _v.set(0, F.neck, 0).applyQuaternion(_q).add(W));
+    const SHL = _v.set(-F.sh, F.shY, 0).applyQuaternion(_q).add(W).clone(); put(P.SHL, SHL);
+    const SHR = _v.set(F.sh, F.shY, 0).applyQuaternion(_q).add(W).clone(); put(P.SHR, SHR);
     // cabeça segue a mira (no voo, olha para a frente)
-    const hp = Math.max(-0.8, Math.min(0.7, s.aimPitch * (1 - fl) + 1.2 * fl * 0.9)) + lean * (1 - fl) * 0.6;
+    const hp = Math.max(-0.8, Math.min(0.7, s.aimPitch * (1 - fl) + 1.2 * fl * 0.9)) + lean * (1 - fl) * 0.6 - 0.25 * F.b * (1 - fl);
     _e.set(hp, twist * 0.4, 0, 'YXZ'); _q2.setFromEuler(_e);
     const N = get(P.NECK, new THREE.Vector3());
     put(P.HEAD, _v.set(0, 0.5, 0).applyQuaternion(_q2).add(N));
@@ -88,10 +88,10 @@ export class HeroPose {
     for (let i = 0; i < 2; i++) {
       const sd = i ? 1 : -1;
       // guarda: punhos na altura do queixo
-      const guard = [sd * 0.38, 1.55 + (i ? -0.08 : 0), -0.62 + (i ? 0.12 : 0)];
+      const guard = F.b ? [sd * 1.05, 0.95 + (i ? -0.1 : 0), -0.75 + (i ? 0.15 : 0)] : [sd * 0.38, 1.55 + (i ? -0.08 : 0), -0.62 + (i ? 0.12 : 0)];
       // corrida: braço balança
       const ph = this.phase + (i ? 0 : Math.PI);
-      const run = [sd * 0.55, 0.5 + Math.max(0, -Math.cos(ph)) * 0.6, -Math.cos(ph) * 0.75];
+      const run = [sd * (0.55 + 0.6 * F.b), 0.5 + Math.max(0, -Math.cos(ph)) * 0.6, -Math.cos(ph) * 0.75];
       const h = lerp3(hand[i], guard, run, this.runS * Math.min(1, spd / 18));
       if (s.dash > 0) h.set(sd * 0.6, 0.3, 1.0);
       // voo: braço direito esticado à frente (acima da cabeça no corpo deitado), esquerdo junto ao corpo
@@ -140,7 +140,7 @@ export class HeroPose {
     for (let i = 0; i < 2; i++) {
       const sd = i ? 1 : -1, sh = i ? SHR : SHL;
       const mid = new THREE.Vector3(), end = new THREE.Vector3();
-      ik2(sh, hand[i], L_UARM, L_FARM, _w.set(sd * 0.7, -1, 0.55), mid, end);
+      ik2(sh, hand[i], L_UARM * F.arm, L_FARM * F.arm, _w.set(sd * 0.7, -1, 0.55), mid, end);
       put(i ? P.ELR : P.ELL, mid); put(i ? P.HANDR : P.HANDL, end);
     }
     // ---- pernas ----
@@ -151,7 +151,7 @@ export class HeroPose {
       const lift = Math.max(0, Math.sin(ph)) * (0.35 + Math.min(spd, 40) * 0.02) * amp;
       // guarda: um pé na frente do outro
       const st = (1 - amp) * (1 - fl);
-      const f = new THREE.Vector3(sd * 0.42 + mdx * fo, -2.95 + lift - crouch * 0.2, mdz * fo + st * (i ? 0.35 : -0.3));
+      const f = new THREE.Vector3(sd * (0.42 + (F.hip - 0.3) * 1.6) + mdx * fo, -2.95 + lift - crouch * 0.2, mdz * fo + st * (i ? 0.35 : -0.3));
       // no ar: encolhe
       f.y += 0.6 * this.airS * (1 - fl); f.z += 0.3 * this.airS * (1 - fl);
       if (fl > 0.01) {

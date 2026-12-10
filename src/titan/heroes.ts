@@ -79,7 +79,7 @@ export const HEROES: HeroDef[] = [
     id: 'rubro', name: 'Rubro', title: 'A Fúria',
     desc: 'Um brutamontes de pele em brasa. Quanto mais apanha, mais forte bate: salta quarteirões inteiros e cai como uma bomba.',
     look: look({ skin: 0xb8382c, hair: 0x170d0a, top: 0xb8382c, pants: 0x2c313d, glove: 0xb8382c, boot: 0xb8382c, gear: 0x4a3020, eyes: 0xffd23a, suit: 0, muscle: 1, torn: 1, build: 2 }),
-    scale: 1.35, fly: false, walk: 14, run: 30, flySpd: 0, boost: 0, jump: 34,
+    scale: 1.55, fly: false, walk: 14, run: 30, flySpd: 0, boost: 0, jump: 34,
     vigor: 230, str: 1.6, heft: 3, plow: 14, punchDur: 0.42, color: '#e2483a', glow: 0xff3a1a,
     power: { name: 'Salto-bomba', desc: 'Salta até onde você mira e cai abrindo uma cratera', cd: 5 },
     special: { name: 'Fúria', desc: 'Grita, empurra quem está perto e fica mais forte, mais rápido e mais duro por 7 s', cd: 16 },

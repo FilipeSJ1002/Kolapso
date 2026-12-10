@@ -290,12 +290,16 @@ function muscleShade(m: number, x: number, y: number, z: number) {
 }
 
 /** Grossura de cada parte (largura, profundidade) por físico; a altura não muda. Ordem de PT. */
-const BUILDS: [number, number][][] = [
+const BUILDS: [number, number, number?][][] = [
   [],
   [[1.04, 1], [1.16, 1.06], [1, 1], [1.16, 1.16], [1.16, 1.16], [1.1, 1.1], [1.1, 1.1], [1.08, 1.08], [1.08, 1.08], [1.05, 1.05], [1.05, 1.05]],
-  [[1.22, 1.15], [1.38, 1.32], [1.06, 1.04], [1.6, 1.55], [1.6, 1.55], [1.52, 1.5], [1.52, 1.5], [1.36, 1.32], [1.36, 1.32], [1.3, 1.25], [1.3, 1.25]],
+  [[1.25, 1.15], [1.6, 1.4], [0.96, 1], [1.7, 1.6, 1.2], [1.7, 1.6, 1.2], [1.75, 1.65, 1.2], [1.75, 1.65, 1.2], [1.4, 1.35], [1.4, 1.35], [1.38, 1.2], [1.38, 1.2]],
   [[1.02, 1], [0.94, 0.94], [0.96, 0.96], [0.9, 0.9], [0.9, 0.9], [0.88, 0.88], [0.88, 0.88], [1, 1], [1, 1], [0.94, 0.94], [0.94, 0.94]],
 ];
+
+export interface Frame { sh: number; shY: number; neck: number; arm: number; hip: number; b: number }
+const NORMAL: Frame = { sh: 0.78, shY: 1.3, neck: 1.5, arm: 1, hip: 0.3, b: 0 };
+const BRUTE: Frame = { sh: 1.08, shY: 1.2, neck: 1.33, arm: 1.2, hip: 0.42, b: 1 };
 
 /** Cor (linear) do subvoxel na posição (x,y,z) do corpo. */
 export function cellColor(m: number, lk: Look, team: number, x: number, y: number, z: number, out: Float32Array, o: number) {
@@ -588,7 +592,9 @@ export class Body {
   }
 
   /** grossura da parte pelo físico do visual */
-  girth(k: number): [number, number] | undefined { return BUILDS[this.look.build ?? 0]?.[k]; }
+  girth(k: number): [number, number, number?] | undefined { return BUILDS[this.look.build ?? 0]?.[k]; }
+  /** Proporções do esqueleto (unidades da pose): o bruto tem ombros largos, braços longos e cabeça enterrada. */
+  get frame(): Frame { return this.look.build === 2 ? BRUTE : NORMAL; }
 
   setLook(look: Look, team: number) {
     this.look = { ...look };
@@ -608,9 +614,9 @@ export class Body {
 
   /** Pose de descanso em pé na posição (x,y,z) virado para yaw. */
   restPose(x: number, y: number, z: number, yaw: number) {
-    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const c = Math.cos(yaw), s = Math.sin(yaw), R = restFor(this.frame);
     for (let k = 0; k < NP; k++) {
-      const sc = S * this.scale, bx = REST[k * 3] * sc, by = REST[k * 3 + 1] * sc, bz = REST[k * 3 + 2] * sc;
+      const sc = S * this.scale, bx = R[k * 3] * sc, by = R[k * 3 + 1] * sc, bz = R[k * 3 + 2] * sc;
       this.pts[k * 3] = x + bx * c + bz * s; this.pts[k * 3 + 1] = y + by; this.pts[k * 3 + 2] = z - bx * s + bz * c;
     }
     this.applyPose();
@@ -1150,9 +1156,27 @@ export function basis(y: THREE.Vector3, xh: THREE.Vector3, zh: THREE.Vector3) {
 }
 
 const _sc = new THREE.Vector3();
-function setPart(p: Part, b: { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 }, pos: THREE.Vector3, sc = 1, g?: [number, number]) {
+/** Esqueleto de descanso com as proporções do físico. */
+function restFor(f: Frame) {
+  if (!f.b) return REST;
+  const R = REST.slice(), set = (k: number, x: number, y: number) => { R[k * 3] = x; R[k * 3 + 1] = y; };
+  const W = REST[P.WAIST * 3 + 1], shY = W + f.shY * 10, elY = shY - 12 * f.arm;
+  for (const sd of [-1, 1]) {
+    const r = sd > 0;
+    set(r ? P.SHR : P.SHL, sd * f.sh * 10, shY);
+    set(r ? P.ELR : P.ELL, sd * (f.sh * 10 + 0.6), elY);
+    set(r ? P.HANDR : P.HANDL, sd * (f.sh * 10 + 1.2), elY - 11 * f.arm);
+    set(r ? P.HIPR : P.HIPL, sd * f.hip * 10, REST[P.HIPL * 3 + 1]);
+    set(r ? P.KNR : P.KNL, sd * (f.hip * 10 + 0.3), REST[P.KNL * 3 + 1]);
+    set(r ? P.ANKR : P.ANKL, sd * (f.hip * 10 + 0.6), REST[P.ANKL * 3 + 1]);
+  }
+  R[P.NECK * 3 + 1] = W + f.neck * 10; R[P.HEAD * 3 + 1] = W + f.neck * 10 + 5;
+  return R;
+}
+
+function setPart(p: Part, b: { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 }, pos: THREE.Vector3, sc = 1, g?: [number, number, number?]) {
   p.mesh.matrix.makeBasis(b.x, b.y, b.z);
-  if (g) p.mesh.matrix.scale(_sc.set(sc * g[0], sc, sc * g[1]));
+  if (g) p.mesh.matrix.scale(_sc.set(sc * g[0], sc * (g[2] ?? 1), sc * g[1]));
   else if (sc !== 1) p.mesh.matrix.scale(_sc.set(sc, sc, sc));
   p.mesh.matrix.setPosition(pos);
   p.mesh.matrixWorldNeedsUpdate = true;
