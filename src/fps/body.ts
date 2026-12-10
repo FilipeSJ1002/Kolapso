@@ -43,6 +43,14 @@ export interface Look {
   mask: number; maskCol: number;
   /** traje de herói (modo Titãs): luvas, botas, emblema no peito, faixa lateral e olhos que brilham */
   suit?: number; glove?: number; boot?: number; emblem?: number; trim?: number; eyes?: number;
+  /** músculos desenhados no traje (ou na pele, sem camisa) */
+  muscle?: number;
+  /** calça rasgada nas canelas (pés descalços) */
+  torn?: number;
+  /** 0 curto, 1 comprido */
+  hairStyle?: number;
+  /** físico: 0 normal, 1 atlético, 2 brutamontes, 3 esguio */
+  build?: number;
 }
 export const DEFAULT_LOOK: Look = {
   skin: 0xc68a64, hair: 0x2a1d14, top: 0x55603f, pants: 0x47513a, camo: 1, vest: 0x3a3f2c, armor: 1, gear: 0x2d3224,
@@ -110,6 +118,7 @@ const headRule: Rule = (x, y, z, lk) => {
   const ax = Math.abs(x), az = Math.abs(z);
   const mask = lk.mask === 1;
   if (y < 52) { // pescoço
+    if (lk.hairStyle === 1 && !lk.helmet && z >= 2 && z <= 3.5 && ax <= 2.5 && !(ax === 2.5 && z === 3.5)) return B.HAIR; // cabelo comprido caindo atrás
     if (ax > 1.5 || z < -1 || z > 2) return 0;
     if (ax === 1.5 || z === -1 || z === 2) return mask ? B.MASK : B.SKIN;
     return z === 1 ? B.BONE : B.FLESH;
@@ -143,6 +152,7 @@ const headRule: Rule = (x, y, z, lk) => {
     }
     if (mask) return B.MASK;
     if (y > 55 && (z > -2 || y > 58)) return B.HAIR;
+    if (lk.hairStyle === 1 && (z > 0 || (ax === 2.5 && z > -2 && y > 53))) return B.HAIR;
     return B.SKIN;
   }
   if (d <= 1.5) return y > 54 || z > 0 ? B.BONE : B.FLESH;
@@ -166,10 +176,10 @@ const farmRule = (side: number): Rule => (x, y, z, lk) => {
   return lx === -z ? B.BONE : B.FLESH;
 };
 
-const thighRule = (side: number): Rule => (x, y, z) => {
+const thighRule = (side: number): Rule => (x, y, z, lk) => {
   const lx = x - side * 3, ax = Math.abs(lx), az = Math.abs(z);
   if (ax === 2 && az === 2) return 0;
-  if (ax === 2 || az === 2) return z === -2 && y < 19 && ax <= 1 ? B.STRAP : B.PANTS;
+  if (ax === 2 || az === 2) return z === -2 && y < 19 && ax <= 1 && !lk.torn && !lk.suit ? B.STRAP : B.PANTS; // joelheira (só soldado)
   if (ax === 1 || az === 1) return B.FLESH;
   return B.BONE;
 };
@@ -179,14 +189,17 @@ const shinRule = (side: number): Rule => (x, y, z, lk) => {
   if (y < 3) { // pé, dentro da bota
     if (z < -5 && (ax === 1.5 || y > 2)) return 0;
     if (z > 2 && y > 2 && ax === 1.5) return 0;
-    if (y < 1) return B.SOLE;
+    if (y < 1) return lk.torn ? B.BOOT : B.SOLE;
     if (y < 2 && ax <= 0.5 && z > -5 && z < 2) return B.FLESH;
     return B.BOOT;
   }
   if (z < -2 || z > 2) return 0;
   const az = Math.abs(z);
   if (ax === 1.5 && az === 1.5) return 0;
-  if (ax === 1.5 || az === 1.5) return y < (lk.suit ? 9 : 6) ? B.BOOT : B.PANTS;
+  if (ax === 1.5 || az === 1.5) {
+    if (lk.torn) return y < 8 + Math.floor(h3(x * 2, 0, z * 2, 5) * 3) ? B.SKIN : B.PANTS; // barra rasgada, canela de fora
+    return y < (lk.suit ? 9 : 6) ? B.BOOT : B.PANTS;
+  }
   return z < 0 ? B.BONE : B.FLESH;
 };
 
@@ -230,6 +243,36 @@ const FIXED: Record<number, number> = {
   [B.BOOT]: 0x1d1a17, [B.SOLE]: 0x0f0f10, [B.GLOVE]: 0x5a4c3a, [B.MAG]: 0x1e1f22, [B.EYE]: 0x120e0c, [B.LIP]: 0x8c5048,
 };
 
+/** Volume de músculo pintado no traje: peito, abdome, ombros e bíceps mais claros, vincos mais escuros. */
+function muscleShade(m: number, x: number, y: number, z: number) {
+  const ax = Math.abs(x);
+  if (m === B.PANTS) return ax >= 4.5 ? 0.86 : z < 0 && y > 20 ? 1.06 : 1;
+  if (ax >= 6) { // braços
+    if (y > 45) return 1.12; // ombro
+    if (y > 38 && z < 0) return 1.1; // bíceps
+    if (y > 38 && z > 0) return 0.92;
+    return 1;
+  }
+  if (ax >= 4.5) return 0.8; // lados do tronco
+  if (z < -2) { // frente
+    if (y > 48) return 1.05;
+    if (y > 43.5) return ax >= 0.5 && ax <= 3.5 ? (y > 46 ? 1.2 : 1.12) : 0.95; // peitoral
+    if (y > 42.5) return 0.78; // vinco debaixo do peito
+    if (y > 35) return ax < 0.6 ? 0.8 : (Math.floor(y) % 2 === 0 ? 0.88 : 1.1) * (ax > 2.5 ? 0.92 : 1); // abdome em gomos
+    return 1;
+  }
+  if (z > 2) return y > 44 && ax >= 1 && ax <= 4 ? 1.1 : y < 41 ? 0.92 : 1; // costas
+  return 1;
+}
+
+/** Grossura de cada parte (largura, profundidade) por físico; a altura não muda. Ordem de PT. */
+const BUILDS: [number, number][][] = [
+  [],
+  [[1.04, 1], [1.16, 1.06], [1, 1], [1.16, 1.16], [1.16, 1.16], [1.1, 1.1], [1.1, 1.1], [1.08, 1.08], [1.08, 1.08], [1.05, 1.05], [1.05, 1.05]],
+  [[1.22, 1.15], [1.38, 1.32], [1.06, 1.04], [1.6, 1.55], [1.6, 1.55], [1.52, 1.5], [1.52, 1.5], [1.36, 1.32], [1.36, 1.32], [1.3, 1.25], [1.3, 1.25]],
+  [[1.02, 1], [0.94, 0.94], [0.96, 0.96], [0.9, 0.9], [0.9, 0.9], [0.88, 0.88], [0.88, 0.88], [1, 1], [1, 1], [0.94, 0.94], [0.94, 0.94]],
+];
+
 /** Cor (linear) do subvoxel na posição (x,y,z) do corpo. */
 export function cellColor(m: number, lk: Look, team: number, x: number, y: number, z: number, out: Float32Array, o: number) {
   const j = 0.94 + h3(x * 2, y * 2, z * 2, 7) * 0.12;
@@ -238,7 +281,12 @@ export function cellColor(m: number, lk: Look, team: number, x: number, y: numbe
     case B.HAIR: lin(lk.hair, out, o, j); return;
     case B.CLOTH: case B.PANTS: {
       const base = m === B.CLOTH ? lk.top : lk.pants;
-      lin(lk.suit && lk.trim != null && (m === B.CLOTH ? Math.abs(x) >= 5 : Math.abs(x) >= 4.5) ? lk.trim : base, out, o, j);
+      const ax = Math.abs(x), az = Math.abs(z);
+      // faixa do traje: lateral do tronco, listra fina por fora dos braços e das pernas
+      const trim = lk.suit && lk.trim != null && (m === B.CLOTH
+        ? (ax >= 6 ? ax >= 8.5 && az <= 0.5 : ax >= 5)
+        : ax >= 4.5 && az <= 0.5);
+      lin(trim ? lk.trim! : base, out, o, j * (lk.suit || lk.muscle ? muscleShade(m, x, y, z) : 1));
       if (lk.camo === 0) return;
       let v: number;
       if (lk.camo === 2) v = h3(Math.floor(x / 2), Math.floor(y / 2), Math.floor(z / 2), 3);
@@ -514,6 +562,9 @@ export class Body {
     this.restPose(0, 0, 0, 0);
   }
 
+  /** grossura da parte pelo físico do visual */
+  girth(k: number): [number, number] | undefined { return BUILDS[this.look.build ?? 0]?.[k]; }
+
   setLook(look: Look, team: number) {
     this.look = { ...look };
     this.team = team;
@@ -549,21 +600,21 @@ export class Body {
     const torX = vsub(P.SHR, P.SHL, p, new THREE.Vector3()), torY = vsub(P.NECK, P.WAIST, p, new THREE.Vector3());
     const fwdHint = new THREE.Vector3().crossVectors(torX, torY); // aponta para +Z do corpo (costas)
     const bPel = basis(pelY, pelX, fwdHint), bTor = basis(torY, torX, fwdHint);
-    setPart(A[PT.PELVIS], bPel, pt(P.ROOT, _v), this.scale);
-    setPart(A[PT.TORSO], bTor, pt(P.WAIST, _v), this.scale);
+    setPart(A[PT.PELVIS], bPel, pt(P.ROOT, _v), this.scale, this.girth(PT.PELVIS));
+    setPart(A[PT.TORSO], bTor, pt(P.WAIST, _v), this.scale, this.girth(PT.TORSO));
     const hY = vsub(P.HEAD, P.NECK, p, new THREE.Vector3());
-    setPart(A[PT.HEAD], basis(hY, headX ?? bTor.x, bTor.z), pt(P.NECK, _v), this.scale);
+    setPart(A[PT.HEAD], basis(hY, headX ?? bTor.x, bTor.z), pt(P.NECK, _v), this.scale, this.girth(PT.HEAD));
     for (const sd of [0, 1]) {
       const SH = sd ? P.SHR : P.SHL, EL = sd ? P.ELR : P.ELL, HA = sd ? P.HANDR : P.HANDL;
       const ua = basis(vsub(SH, EL, p, new THREE.Vector3()), bTor.x, bTor.z);
-      setPart(A[sd ? PT.UARMR : PT.UARML], ua, pt(SH, _v), this.scale);
+      setPart(A[sd ? PT.UARMR : PT.UARML], ua, pt(SH, _v), this.scale, this.girth(sd ? PT.UARMR : PT.UARML));
       const fa = basis(vsub(EL, HA, p, new THREE.Vector3()), ua.x, ua.z);
-      setPart(A[sd ? PT.FARMR : PT.FARML], fa, pt(EL, _v), this.scale);
+      setPart(A[sd ? PT.FARMR : PT.FARML], fa, pt(EL, _v), this.scale, this.girth(sd ? PT.FARMR : PT.FARML));
       const HI = sd ? P.HIPR : P.HIPL, KN = sd ? P.KNR : P.KNL, AN = sd ? P.ANKR : P.ANKL;
       const th = basis(vsub(HI, KN, p, new THREE.Vector3()), bPel.x, bPel.z);
-      setPart(A[sd ? PT.THIGHR : PT.THIGHL], th, pt(HI, _v), this.scale);
+      setPart(A[sd ? PT.THIGHR : PT.THIGHL], th, pt(HI, _v), this.scale, this.girth(sd ? PT.THIGHR : PT.THIGHL));
       const sh = basis(vsub(KN, AN, p, new THREE.Vector3()), th.x, th.z);
-      setPart(A[sd ? PT.SHINR : PT.SHINL], sh, pt(KN, _v), this.scale);
+      setPart(A[sd ? PT.SHINR : PT.SHINL], sh, pt(KN, _v), this.scale, this.girth(sd ? PT.SHINR : PT.SHINL));
     }
     // caixa para os raios
     this.bmin.set(1e9, 1e9, 1e9); this.bmax.set(-1e9, -1e9, -1e9);
@@ -1074,9 +1125,10 @@ export function basis(y: THREE.Vector3, xh: THREE.Vector3, zh: THREE.Vector3) {
 }
 
 const _sc = new THREE.Vector3();
-function setPart(p: Part, b: { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 }, pos: THREE.Vector3, sc = 1) {
+function setPart(p: Part, b: { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 }, pos: THREE.Vector3, sc = 1, g?: [number, number]) {
   p.mesh.matrix.makeBasis(b.x, b.y, b.z);
-  if (sc !== 1) p.mesh.matrix.scale(_sc.set(sc, sc, sc));
+  if (g) p.mesh.matrix.scale(_sc.set(sc * g[0], sc, sc * g[1]));
+  else if (sc !== 1) p.mesh.matrix.scale(_sc.set(sc, sc, sc));
   p.mesh.matrix.setPosition(pos);
   p.mesh.matrixWorldNeedsUpdate = true;
   p.invOk = false;

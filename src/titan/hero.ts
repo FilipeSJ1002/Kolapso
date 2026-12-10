@@ -41,6 +41,57 @@ const HEAD_UP = 2.75;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion();
 const _a2 = new THREE.Vector3();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+/** Capa presa nos ombros: segue o tronco com atraso, balança com a velocidade e com o vento. */
+class Cape {
+  static COLS = 5; static ROWS = 9;
+  mesh: THREE.Mesh;
+  private p: Float32Array;
+  private init = false;
+  private t = Math.random() * 10;
+  constructor(scene: THREE.Scene, color: number) {
+    const g = new THREE.PlaneGeometry(1, 1, Cape.COLS - 1, Cape.ROWS - 1);
+    this.p = new Float32Array(Cape.COLS * Cape.ROWS * 3);
+    this.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide, flatShading: true }));
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = true;
+    scene.add(this.mesh);
+  }
+  update(pts: Float32Array, sc: number, vel: THREE.Vector3, dt: number, vis: boolean) {
+    this.mesh.visible = vis;
+    if (!vis) { this.init = false; return; }
+    this.t += dt;
+    const P3 = (k: number) => new THREE.Vector3(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
+    const shl = P3(P.SHL), shr = P3(P.SHR), neck = P3(P.NECK), waist = P3(P.WAIST);
+    const right = shr.clone().sub(shl).normalize(), up = neck.clone().sub(waist).normalize();
+    const back = new THREE.Vector3().crossVectors(right, up).normalize();
+    const w = shl.distanceTo(shr) * 1.15, len = 3.6 * sc;
+    // topo: atrás da linha dos ombros, um pouco abaixo do pescoço
+    const top = shl.clone().add(shr).multiplyScalar(0.5).addScaledVector(up, -0.15 * sc).addScaledVector(back, 0.45 * sc);
+    // para onde cai: para baixo, para trás do corpo e contra o movimento
+    const sp = Math.min(1, vel.length() / 40);
+    const fall = new THREE.Vector3(0, -1, 0).addScaledVector(back, 0.25 + sp * 1.6).addScaledVector(vel, -0.012).normalize();
+    const C = Cape.COLS, R = Cape.ROWS, k = this.init ? 1 - Math.exp(-dt * 14) : 1;
+    for (let r = 0; r < R; r++) {
+      const f = r / (R - 1);
+      for (let c = 0; c < C; c++) {
+        const u = c / (C - 1) - 0.5;
+        const wave = Math.sin(this.t * (3 + sp * 6) + f * 4 + u * 2) * f * (0.12 + sp * 0.35) * sc;
+        const tx = top.x + right.x * u * w * (1 + f * 0.35) + fall.x * f * len + back.x * wave;
+        const ty = top.y + right.y * u * w * (1 + f * 0.35) + fall.y * f * len + back.y * wave;
+        const tz = top.z + right.z * u * w * (1 + f * 0.35) + fall.z * f * len + back.z * wave;
+        const o = (r * C + c) * 3, kk = r === 0 ? 1 : k * (1 - f * 0.55);
+        this.p[o] += (tx - this.p[o]) * kk; this.p[o + 1] += (ty - this.p[o + 1]) * kk; this.p[o + 2] += (tz - this.p[o + 2]) * kk;
+      }
+    }
+    this.init = true;
+    const a = this.mesh.geometry.attributes.position as THREE.BufferAttribute;
+    (a.array as Float32Array).set(this.p);
+    a.needsUpdate = true;
+    this.mesh.geometry.computeVertexNormals();
+  }
+  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); }
+}
+
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const angTo = (a: number, b: number, d: number) => { let x = b - a; while (x > Math.PI) x -= Math.PI * 2; while (x < -Math.PI) x += Math.PI * 2; return a + clamp(x, -d, d); };
@@ -83,6 +134,13 @@ export class Hero {
   private boomed = false;
   private stepCool = 0;
   landV = 0;
+  private cape: Cape | null = null;
+  /** Rubro: no ar depois do salto-bomba */
+  leaping = false;
+  /** Rubro: tempo de fúria que falta */
+  rageT = 0;
+  /** força dos golpes agora (a fúria aumenta) */
+  get might() { return this.def.str * (this.rageT > 0 ? 1.6 : 1); }
   /** último estrago em paredes (para o som e a tremida) */
   plowed = 0;
 
@@ -99,6 +157,7 @@ export class Hero {
     this.maxVigor = this.vigor = def.vigor;
     this.lives = 3;
     a.g.render.scene.add(this.body.group);
+    if (def.cape != null) this.cape = new Cape(a.g.render.scene, def.cape);
   }
 
   get g() { return this.a.g; }
@@ -248,6 +307,11 @@ export class Hero {
     this.stepCool -= dt;
     if (!this.alive) { this.deadUpdate(dt); return; }
     const d = this.def, I = this.in, sc = this.sc;
+    if (this.rageT > 0) {
+      this.rageT -= dt;
+      if (Math.random() < 0.35) { const c = this.chest; this.g.fx.ember(c.x + (Math.random() - .5) * 2 * sc, c.y + (Math.random() - .5) * 3 * sc, c.z + (Math.random() - .5) * 2 * sc); }
+      if (this.rageT <= 0) { this.body.eyeGlow = 0.5; this.body.bandGlow = 0.9; this.body.parts[PT.HEAD].dirty = true; }
+    }
     this.cdPower -= dt; this.cdSpecial -= dt; this.cdDash -= dt; this.comboT -= dt; this.stun -= dt; this.shield -= dt;
     this.hurtT += dt;
     // fôlego de herói: longe da briga, o corpo se refaz
@@ -297,7 +361,7 @@ export class Hero {
       if (boost && d.id === 'brasa' && Math.random() < 0.8) this.g.fx.fireTrail(this.pos.x - v.x * 0.03, this.pos.y, this.pos.z - v.z * 0.03, 1.2 + Math.random());
     } else {
       const run = I.boost && mz > 0;
-      const spd = run ? d.run : d.walk;
+      const spd = (run ? d.run : d.walk) * (this.rageT > 0 ? 1.3 : 1);
       const l = Math.hypot(mx, mz);
       const wx = l > 0 ? (-sy * mz + cy * mx) / l * spd : 0, wz = l > 0 ? (-cy * mz - sy * mx) / l * spd : 0;
       const k = this.grounded ? (run && d.id === 'corisco' ? 5 : 11) : 2;
@@ -313,6 +377,7 @@ export class Hero {
     this.orient(dt);
     this.poseUpdate(dt);
     this.body.update(dt, this.g);
+    this.cape?.update(this.body.pts, this.sc, this.vel, dt, this.body.group.visible);
     // passos do gigante fazem tremer
     if (this.pose.stepped && this.grounded) {
       const dd = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
@@ -323,6 +388,13 @@ export class Hero {
 
   private landing() {
     const lv = this.landV;
+    if (this.leaping && (this.launched || this.flying)) this.leaping = false;
+    if (this.leaping && this.grounded) {
+      // salto-bomba: cai com tudo onde mirou
+      this.leaping = false;
+      this.impact(this.pos.x, this.feet, this.pos.z, 30, 3.4 * Math.max(1, this.sc), 'salto');
+      return;
+    }
     if (lv < 24 || !this.grounded) return;
     const sc = this.sc, g = this.g;
     const x = this.pos.x, y = this.feet, z = this.pos.z;
@@ -476,14 +548,14 @@ export class Hero {
       if (dist < bd) { bd = dist; hit = e; hp.copy(_w); }
     }
     const ch = this.chargeUsed;
-    const pow = [1, 1.9, 2.4 + 3 * ch][kind] * d.str;
+    const pow = [1, 1.9, 2.4 + 3 * ch][kind] * this.might;
     if (hit) {
       const dir = hp.clone().sub(c).normalize().multiplyScalar(0.5).addScaledVector(ad, 0.5);
       if (kind === 1) dir.y += 0.9;
       if (kind === 2) dir.y += 0.18;
       dir.normalize();
-      const dmg = [7, 13, 22 + 38 * ch][kind] * d.str;
-      const kb = Math.min(160, [8, 36, 50 + 85 * ch][kind] * d.str / Math.sqrt(hit.mass));
+      const dmg = [7, 13, 22 + 38 * ch][kind] * this.might;
+      const kb = Math.min(160, [8, 36, 50 + 85 * ch][kind] * this.might / Math.sqrt(hit.mass));
       this.a.hit(hit, this, dmg, dir, kb, kind, hp, 'soco');
       this.a.hitStop([0.035, 0.07, 0.13][kind]);
       this.a.ring(hp.x, hp.y, hp.z, (1.4 + kind * 1.6) * Math.sqrt(sc), kind === 2 ? 0xfff2d0 : 0xffffff, 0.22 + kind * 0.08);
@@ -497,7 +569,7 @@ export class Hero {
     // o soco também acerta a cidade
     const fp = c.clone().addScaledVector(ad, reach * 0.85);
     // heróis do tamanho de gente batem com força de super-herói: o buraco não encolhe com eles
-    const r = [1.8, 2.7, 3.6 + 3.4 * ch][kind] * (sc > 2 ? Math.pow(sc, 0.85) * 0.75 : 0.75 + 0.25 * d.str);
+    const r = [1.8, 2.7, 3.6 + 3.4 * ch][kind] * (sc > 2 ? Math.pow(sc, 0.85) * 0.75 : 0.75 + 0.25 * this.might);
     if (this.anySolid(fp.x, fp.y, fp.z, r)) {
       const res = carve(g, fp.x, fp.y, fp.z, r, { speed: 8 + pow * 7, push: [ad.x * pow * 9, ad.y * pow * 9 + 2, ad.z * pow * 9], noise: 0.35, pChance: 0.6, maxP: 600, dust: 10, filter: (m) => KIND[m] !== K_BEDROCK });
       g.stats.destroyed += res.count;
@@ -518,7 +590,7 @@ export class Hero {
   /** `visual`: herói de outro jogador; só a ferida e o empurrão (a vida é o dono quem conta) */
   takeHit(by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string, visual = false) {
     if (!this.alive || this.shield > 0) return;
-    if (!visual) { this.vigor -= dmg; this.hurtT = 0; }
+    if (!visual) { this.vigor -= dmg * (this.rageT > 0 ? 0.6 : 1); this.hurtT = 0; }
     if (by) this.lastBy = by;
     const g = this.g, b = this.body, sc = this.sc;
     const low = this.low;
@@ -580,6 +652,7 @@ export class Hero {
       // corpo arremessado também atravessa paredes finas
       r.step(dt, this.g.world, this.body);
       this.body.update(dt, this.g);
+      this.cape?.update(this.body.pts, this.sc, this.vel, dt, this.body.group.visible);
     }
   }
 
@@ -596,6 +669,7 @@ export class Hero {
       this.cdPower = d.power.cd; this.uses[0]++;
       if (d.id === 'colosso') this.stompT = 0;
       else if (d.id === 'corisco') this.startDash();
+      else if (d.id === 'rubro') this.leap();
       else if (d.id === 'brasa') {
         const o = _a.copy(this.pose.fist[1]);
         this.a.fireball(o, this.aimDir(_v, o).clone(), this);
@@ -608,8 +682,9 @@ export class Hero {
       else if (d.id === 'colosso') this.throwT = 0;
       else if (d.id === 'corisco') this.storm();
       else if (d.id === 'brasa') this.erupt();
+      else if (d.id === 'rubro') this.rage();
     }
-    if (I.dash && ok && d.id === 'colosso' && this.cdDash <= 0) { this.cdDash = d.dash.cd; this.uses[2]++; this.dashT = 0; this.dashDir.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); this.dashHit.clear(); this.g.sfx.whoosh(); }
+    if (I.dash && ok && (d.id === 'colosso' || d.id === 'rubro') && this.cdDash <= 0) { this.cdDash = d.dash.cd; this.uses[2]++; this.dashT = 0; this.dashDir.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); this.dashHit.clear(); this.g.sfx.whoosh(); }
     // ---- palma ----
     if (this.clapT >= 0) {
       const old = this.clapT;
@@ -699,10 +774,42 @@ export class Hero {
   }
 
   private stomp() {
-    const g = this.g, f = this.pose.foot[1], sc = this.sc;
-    const x = f.x, y = this.feet, z = f.z;
-    const R = 40;
-    const res = carve(g, x, y, z, 2.2 * sc, { speed: 16, noise: 0.45, pChance: 0.55, maxP: 500, dust: 20, filter: (m) => KIND[m] !== K_BEDROCK });
+    const f = this.pose.foot[1];
+    this.impact(f.x, this.feet, f.z, 40, 2.2 * this.sc, 'pisão');
+  }
+  /** Rubro: salta alto na direção da mira e cai como bomba. */
+  private leap() {
+    const c = this.chest, ad = this.aimDir(_v, c).clone();
+    let dist = 40;
+    if (this.aimAt) dist = Math.hypot(this.aimAt.x - c.x, this.aimAt.z - c.z);
+    ad.y = 0; if (ad.lengthSq() < 1e-4) ad.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); ad.normalize();
+    const T = 1.65, h = clamp(dist / T, 12, 62);
+    this.vel.set(ad.x * h, 45, ad.z * h);
+    this.grounded = false; this.leaping = true;
+    this.pos.y += 0.3;
+    const g = this.g, dd = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
+    g.sfx.thud(1.3, dd); g.sfx.whoosh();
+    this.a.ring(this.pos.x, this.feet + 0.3, this.pos.z, 7, 0xd8c8b0, 0.4);
+    g.fx.dust(this.pos.x, this.feet + 0.5, this.pos.z, 0.65, 0.6, 0.55, 6, 4, 6);
+  }
+  /** Rubro: fúria (mais força, mais rápido, aguenta mais). */
+  private rage() {
+    this.rageT = 7;
+    this.body.eyeGlow = 5; this.body.bandGlow = 2.5; this.body.parts[PT.HEAD].dirty = true;
+    const g = this.g, dd = this.a.dist(this.pos.x, this.pos.y, this.pos.z);
+    g.sfx.quakeBoom(0.8, dd); g.sfx.explosion(1.2, dd);
+    this.a.ring(this.pos.x, this.pos.y, this.pos.z, 14, 0xff4a2a, 0.5);
+    this.a.shake(0.5, this.pos.x, this.pos.y, this.pos.z);
+    // o grito empurra quem está perto
+    for (const e of this.enemies()) {
+      const d = e.pos.distanceTo(this.pos);
+      if (d < 14) this.a.hit(e, this, 4, _w.subVectors(e.pos, this.pos).setY(0.5).normalize(), 30 * (1 - d / 14) + 8, 1, e.pos, 'grito');
+    }
+  }
+  /** Pancada no chão: cratera, rachaduras em volta e quem está perto voa. */
+  private impact(x: number, y: number, z: number, R: number, cr: number, how: string) {
+    const g = this.g;
+    const res = carve(g, x, y, z, cr, { speed: 16, noise: 0.45, pChance: 0.55, maxP: 500, dust: 20, filter: (m) => KIND[m] !== K_BEDROCK });
     let n = res.count;
     // rachaduras em volta
     for (let i = 0; i < 14; i++) {
@@ -715,7 +822,7 @@ export class Hero {
       const d = Math.hypot(e.pos.x - x, e.pos.z - z), dy = e.feet - y;
       if (d > R || dy > 14) continue;
       const k = 1 - d / R;
-      this.a.hit(e, this, 8 + 16 * k, _v.set((e.pos.x - x) / (d + 0.1) * 0.35, 1, (e.pos.z - z) / (d + 0.1) * 0.35).normalize(), 22 + 40 * k, 1, e.pos, 'pisão');
+      this.a.hit(e, this, (8 + 16 * k) * (this.rageT > 0 ? 1.5 : 1), _v.set((e.pos.x - x) / (d + 0.1) * 0.35, 1, (e.pos.z - z) / (d + 0.1) * 0.35).normalize(), 22 + 40 * k, 1, e.pos, how);
     }
     g.debris.impulse(x, y, z, R * 0.7, 26);
     g.bodies.blast(x, y, z, R * 0.5, 24);
@@ -779,8 +886,8 @@ export class Hero {
     this.g.sfx.thunder(this.a.dist(this.pos.x, this.pos.y, this.pos.z) + 40);
   }
   private dashUpdate(dt: number) {
-    const corisco = this.def.id === 'corisco';
-    const dur = corisco ? 0.26 : 1.15, spd = corisco ? 190 : 34;
+    const corisco = this.def.id === 'corisco', big = this.def.id === 'colosso';
+    const dur = corisco ? 0.26 : big ? 1.15 : 0.8, spd = corisco ? 190 : big ? 34 : 56;
     const from = this.chest.clone();
     this.dashT += dt;
     this.vel.copy(this.dashDir).multiplyScalar(spd);
@@ -844,5 +951,6 @@ export class Hero {
 
   dispose() {
     this.body.dispose();
+    this.cape?.dispose();
   }
 }

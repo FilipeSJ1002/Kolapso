@@ -94,6 +94,10 @@ export class HeroBrain {
     } else if (d.id === 'corisco') {
       if (dist > 8 && dist < 45 && h.cdPower <= 0 && Math.random() < 0.4 * aggr) this.powerHold = 0.05;
       if (dist > 15 && dist < 90 && h.cdSpecial <= 0 && Math.random() < 0.12 * aggr) I.special = true;
+    } else if (d.id === 'rubro') {
+      if (dist > 25 && dist < 75 && h.cdPower <= 0 && Math.random() < 0.3 * aggr) this.powerHold = 0.05;
+      else if (dist < 25 && h.cdSpecial <= 0 && h.rageT <= 0 && Math.random() < 0.2 * aggr) I.special = true;
+      else if (dist > 14 && dist < 45 && h.cdDash <= 0 && Math.random() < 0.15 * aggr) I.dash = true;
     } else if (d.id === 'brasa') {
       if (dist > 10 && dist < 110 && h.cdPower <= 0 && Math.random() < 0.55 * aggr) this.powerHold = 0.05;
       if (dist < 13 && h.cdSpecial <= 0 && Math.random() < 0.25 * aggr) I.special = true;
