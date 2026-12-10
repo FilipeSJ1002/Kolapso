@@ -18,7 +18,7 @@ export class HeroBrain {
 
   update(dt: number) {
     const h = this.h, I = h.in;
-    I.jump = I.special = I.dash = I.fly = I.grab = false;
+    I.jump = I.special = I.dash = I.fly = I.grab = I.fin = false;
     if (!h.alive) { I.punch = I.power = false; I.mx = I.mz = 0; return; }
     this.retarget -= dt; this.think -= dt; this.strafeT -= dt; this.retreat -= dt; this.punchHold -= dt; this.beamT -= dt; this.powerHold -= dt; this.errT -= dt;
     const foes = h.enemies();
@@ -79,6 +79,8 @@ export class HeroBrain {
     }
     if (this.think > 0) return;
     this.think = [0.32, 0.2, 0.12][diff] ?? 0.2;
+    // ---- golpe final ----
+    if (h.meter >= 1 && dist < 24 && !t.caught && Math.random() < 0.35 * aggr) { I.fin = true; return; }
     // ---- agarrar e arremessar ----
     if (h.held || h.car) {
       this.holding += this.think;

@@ -423,6 +423,16 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 #titan .tfb .vb i { background: var(--c); }
 #titan .tfb.low .vb i { animation: tlow .5s steps(2) infinite; }
 #titan .tfb.dead { opacity: .45; }
+#titan .tfb .mb { grid-column: 1 / -1; position: relative; height: 4px; background: rgba(0, 0, 0, .45); overflow: hidden; }
+#titan .tfb .mb i { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0); background: linear-gradient(90deg, #ffd35a, #fff4c8); }
+#titan .tfb .mb.full i { animation: tmeter .6s ease-in-out infinite alternate; }
+@keyframes tmeter { from { filter: brightness(1); box-shadow: 0 0 4px #ffd35a; } to { filter: brightness(1.5); box-shadow: 0 0 12px #ffd35a; } }
+#titan .ta.fin.ready { border-color: #ffd35a; box-shadow: 0 0 14px rgba(255, 211, 90, .55); }
+#titan .ta.fin.ready b { color: #ffe9a8; }
+#titan::before, #titan::after { content: ''; position: fixed; left: 0; right: 0; height: 0; background: #000; z-index: 5; transition: height .35s ease; pointer-events: none; }
+#titan::before { top: 0; } #titan::after { bottom: 0; }
+#titan.cine::before, #titan.cine::after { height: 11vh; }
+#titan.cine .ta, #titan.cine .tfb, #titan.cine .tcross, #titan.cine .ttags { opacity: 0; }
 #titan .tfb.out { opacity: .2; }
 @keyframes tlow { 50% { background: #ff3b30; } }
 #titan .ttags { position: absolute; inset: 0; }

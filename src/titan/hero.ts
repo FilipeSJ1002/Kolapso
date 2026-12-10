@@ -16,7 +16,7 @@ export interface HeroIn {
   mx: number; mz: number; up: boolean; down: boolean; boost: boolean;
   punch: boolean; power: boolean;
   /** bordas (valem um quadro) */
-  grab?: boolean; jump: boolean; special: boolean; dash: boolean; fly: boolean;
+  grab?: boolean; fin?: boolean; jump: boolean; special: boolean; dash: boolean; fly: boolean;
 }
 export const blankIn = (): HeroIn => ({ mx: 0, mz: 0, up: false, down: false, boost: false, punch: false, power: false, jump: false, special: false, dash: false, fly: false });
 
@@ -30,6 +30,8 @@ export interface Arena {
   rock(b: unknown, owner: Hero): void;
   /** carro arremessado (machuca quem acertar e abre buraco no que bater) */
   thrown(car: Car, owner: Hero): void;
+  /** começou um golpe final (câmera de cinema, nome na tela) */
+  finisher?(by: Hero, v: Hero): void;
   bolt(x: number, z: number, owner: Hero): void;
   ko(v: Hero, by: Hero | null): void;
   /** todo dano passa por aqui (no online, cada um é dono da própria vida) */
@@ -185,6 +187,10 @@ export class Hero {
   /** agarrado: quem eu seguro, quem me segura, carro levantado e o pedaço de prédio levantado com o botão de agarrar */
   held: Hero | null = null; heldBy: Hero | null = null; car: Car | null = null; private lifted = false;
   gripT = 0; escape = 0; private wasPunchHeld = false;
+  /** barra do golpe final (0..1) e o golpe em andamento; `caught`: preso no golpe final de alguém */
+  meter = 0;
+  fin: { t: number; tgt: Hero; n: number; done: boolean; dir: THREE.Vector3 } | null = null;
+  caught: Hero | null = null;
   private boomed = false;
   private stepCool = 0;
   landV = 0;
@@ -377,6 +383,9 @@ export class Hero {
     }
     this.body.blood = Math.max(0.3, this.body.blood);
     if (this.heldBy) { this.heldUpdate(dt); return; }
+    if (this.caught) { this.caughtUpdate(dt); return; }
+    if (this.fin) { this.finUpdate(dt); return; }
+    if (this.in.fin && this.meter >= 1 && !this.launched && this.stun <= 0) this.startFin();
     const free = !this.launched && this.stun <= 0;
     this.grabLogic(free);
     // ---- voo, pulo ----
@@ -721,6 +730,8 @@ export class Hero {
     this.deathsBy.push((by ?? this.lastBy)?.netId ?? '');
     if (by && by !== this) by.kills++;
     this.beam = false; this.dropRock(); this.letGo();
+    if (this.fin) { this.fin.tgt.caught = null; this.fin = null; }
+    this.caught = null;
     this.body.kill('nocaute');
     this.ragdoll = new Ragdoll(this.body, this.pose.prev, 1 / 60);
     const v = this.vel;
@@ -961,6 +972,113 @@ export class Hero {
     this.g.sfx.whoosh();
   }
   private dropRock() { this.rockB = null; this.lifted = false; if (this.throwT >= 0) this.throwT = -1; }
+
+  // ================= golpe final =================
+  private startFin() {
+    const c = this.chest.clone();
+    const fw = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    let best: Hero | null = null, bs = 1e9;
+    for (const e of this.enemies()) {
+      if (e.remote || e.caught || e.shield > 0) continue;
+      e.closest(c, _w);
+      const to = _w.sub(c), d = to.length();
+      if (d > 32 + 4 * this.sc) continue;
+      const s = d * (1.6 - to.dot(fw) / Math.max(0.1, d));   // prefere quem está na frente
+      if (s < bs) { bs = s; best = e; }
+    }
+    if (!best) return;
+    this.letGo(); best.letGo();
+    if (best.fin) { best.fin.tgt.caught = null; best.fin = null; }
+    this.meter = 0;
+    best.caught = this; best.punchT = -1; best.charge = 0; best.beam = false; best.launched = false; best.dropRock();
+    this.beam = false; this.punchT = -1; this.charge = 0; this.dashT = this.stompT = this.throwT = this.clapT = -1;
+    const dir = best.pos.clone().sub(this.pos).setY(0);
+    if (dir.lengthSq() < 0.01) dir.copy(fw);
+    dir.normalize();
+    this.fin = { t: 0, tgt: best, n: 0, done: false, dir };
+    this.a.finisher?.(this, best);
+    this.g.sfx.whoosh(); this.g.sfx.thunder(this.a.dist(this.pos.x, this.pos.y, this.pos.z) + 30);
+  }
+  /** Quem levou o golpe final fica parado no ar, só balançando com as pancadas. */
+  private caughtUpdate(dt: number) {
+    const by = this.caught!;
+    if (!by.alive || by.fin?.tgt !== this) { this.caught = null; return; }
+    this.vel.set(0, 0, 0); this.stun = Math.max(this.stun, 0.2);
+    this.flying = false;
+    this.orient(dt); this.poseUpdate(dt);
+    this.body.update(dt, this.g);
+    this.cape?.update(this.body.pts, this.sc, this.vel, dt, this.body.group.visible);
+  }
+  private finUpdate(dt: number) {
+    const F = this.fin!, e = F.tgt, g = this.g, id = this.def.id;
+    if (!e.alive) { this.fin = null; e.caught = null; return; }
+    F.t += dt;
+    const sc = this.sc;
+    const gap = id === 'corisco' ? 0.075 : id === 'colosso' ? 0.3 : 0.2;
+    const HITS0 = 0.32, FINAL = 1.75, END = 2.3;
+    // onde ficar: colado na frente do alvo (Corisco dá a volta nele a cada golpe)
+    const ang = id === 'corisco' ? F.n * 2.4 : 0;
+    const d = new THREE.Vector3(F.dir.x * Math.cos(ang) - F.dir.z * Math.sin(ang), 0, F.dir.x * Math.sin(ang) + F.dir.z * Math.cos(ang));
+    const spot = e.pos.clone().addScaledVector(d, -(this.rad + e.rad) * 0.95);
+    spot.y = e.pos.y + (this.sc > 2 ? (FEET * this.sc - FEET * e.sc) * 0.6 : 0);
+    if (F.t < HITS0) {
+      const k = 1 - Math.exp(-dt * 14);
+      const from = this.chest.clone();
+      this.pos.lerp(spot, k);
+      this.a.streak(from, this.chest.clone(), this.def.glow, 0.3);
+    } else if (id === 'corisco') {
+      const from = this.chest.clone();
+      this.pos.copy(spot);
+      this.a.streak(from, this.chest.clone(), 0x9af4ff, 0.22);
+    } else this.pos.lerp(spot, 1 - Math.exp(-dt * 10));
+    this.vel.set(0, 0, 0);
+    this.yaw = this.faceYaw = Math.atan2(-d.x, -d.z);
+    // sequência de golpes
+    if (F.t >= HITS0 && F.t < FINAL && F.t - HITS0 >= F.n * gap) {
+      F.n++;
+      this.punchSide = F.n & 1; this.punchKind = F.n % 3 === 0 ? 1 : 0; this.punchT = 0; this.struck = true; this.lunge = null;
+      const hp = e.chest.clone().addScaledVector(d, -e.rad * 0.6);
+      this.a.hit(e, this, (id === 'corisco' ? 1.6 : 4) * this.might, d.clone(), 0, 0, hp, 'soco curto');
+      g.fx.sparks(hp.x, hp.y, hp.z, 8, -d.x, -d.y, -d.z, 18, 1);
+      this.a.ring(hp.x, hp.y, hp.z, 1.2 + 0.4 * sc, id === 'brasa' ? 0xff8a3a : 0xffffff, 0.15);
+      g.sfx.thud(0.9, this.a.dist(hp.x, hp.y, hp.z));
+      this.a.shake(0.12, hp.x, hp.y, hp.z);
+      if (id === 'brasa') g.fx.fireTrail(hp.x, hp.y, hp.z, 1.5);
+    }
+    // golpe que encerra
+    if (F.t >= FINAL && !F.done) {
+      F.done = true;
+      this.punchKind = 2; this.punchT = 0; this.punchSide = 1; this.struck = true;
+      e.caught = null;
+      const p = e.pos.clone(), hp = e.chest.clone();
+      const dmg = e.maxVigor * 0.22 + 16 * this.might;
+      let dir = d.clone().setY(0.35).normalize(), kb = 140;
+      if (id === 'aurora') { dir = d.clone().setY(2.2).normalize(); kb = 150; this.a.ring(hp.x, hp.y, hp.z, 14, 0xfff4c0, 0.6); g.render.flash(hp.x, hp.y, hp.z, 700, 0.5); }
+      else if (id === 'colosso' || id === 'rubro') {
+        dir = d.clone().setY(-1.5).normalize(); kb = 110;
+        this.impact(p.x, e.feet, p.z, 30 + 8 * sc, 6 + sc * 1.5, 'golpe final');
+      } else if (id === 'corisco') { this.a.bolt(p.x, p.z, this); dir = d.clone().setY(0.6).normalize(); kb = 160; }
+      else if (id === 'brasa') {
+        const sh = this.shield; this.shield = 9;
+        const res = carve(g, hp.x, hp.y, hp.z, 6, { speed: 30, scorch: 230, noise: 0.35, pChance: 0.6, maxP: 500, dust: 10, filter: (m) => KIND[m] !== K_BEDROCK });
+        g.stats.destroyed += res.count;
+        g.fx.explosion(hp.x, hp.y, hp.z, 8); g.fire.igniteSphere(hp.x, hp.y, hp.z, 12, 0.35, 160);
+        g.render.flash(hp.x, hp.y, hp.z, 1000, 0.7);
+        this.a.ring(hp.x, hp.y, hp.z, 22, 0xff8a3a, 0.7);
+        this.shield = sh;
+      }
+      this.a.hit(e, this, dmg, dir, kb, 2, hp, 'golpe final');
+      this.a.ring(hp.x, hp.y, hp.z, 6 * Math.max(1, sc * 0.6), 0xffffff, 0.35);
+      g.sfx.explosion(2.5, this.a.dist(hp.x, hp.y, hp.z));
+      this.a.shake(1.2, hp.x, hp.y, hp.z);
+      this.a.hitStop(0.45);
+    }
+    if (F.t >= END) { this.fin = null; this.shield = Math.max(this.shield, 0.3); }
+    if (this.punchT >= 0) { this.punchT += dt / 0.22; if (this.punchT >= 1) this.punchT = -1; }
+    this.orient(dt); this.poseUpdate(dt);
+    this.body.update(dt, g);
+    this.cape?.update(this.body.pts, sc, this.vel, dt, this.body.group.visible);
+  }
 
   // ================= agarrar =================
   /** Solta tudo (sem arremessar). */
