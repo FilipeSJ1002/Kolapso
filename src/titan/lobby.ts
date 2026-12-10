@@ -24,6 +24,7 @@ let nick = '';
 export class OnlineUI {
   state: 'idle' | 'connecting' | 'off' | 'lobby' | 'room' = 'idle';
   lobby: RLobby | null = null;
+  get direct() { return !!this.lobby?.direct; }
   room: RRoom | null = null;
   code = '';
   isHost = false;
@@ -33,7 +34,7 @@ export class OnlineUI {
   inMatch = false;
   msg = '';
   private round = 0; private seed = 0; private hc: HostCfg | null = null;
-  private lastR = -1; private hostSeen = 0; private busy = false;
+  private lastR = -1; private hostSeen = 0; private everHost = false; private busy = false;
   private offRoom: (() => void) | null = null;
   onChange: () => void = () => {};
   onStart: (hc: HostCfg) => void = () => {};
@@ -101,7 +102,7 @@ export class OnlineUI {
     let r: RRoom;
     try { r = await this.lobby!.join(this.kind.key + '-' + code); } catch { this.msg = 'Não deu para entrar nessa sala.'; this.onChange(); return; }
     this.room = r; this.code = code; this.isHost = host; this.state = 'room';
-    this.lastR = -1; this.hostSeen = performance.now(); this.round = 0; this.hc = null;
+    this.lastR = -1; this.hostSeen = performance.now(); this.everHost = false; this.round = 0; this.hc = null;
     this.offRoom = r.onPeers(() => this.tick(), () => { /* idem */ });
     this.publish();
     this.onChange();
@@ -177,8 +178,12 @@ export class OnlineUI {
       if (!this.isHost) {
         const hp = this.hostPeer();
         const h = hp?.presence?.host as HostCfg | undefined;
-        if (hp) this.hostSeen = performance.now();
-        else if (performance.now() - this.hostSeen > 5000) { this.leave(); this.msg = 'A sala fechou: o anfitrião saiu.'; this.onChange(); return; }
+        if (hp) { this.hostSeen = performance.now(); this.everHost = true; }
+        // a ligação direta leva alguns segundos para achar o anfitrião; depois de achado, 5 s sem ele é saída
+        else if (performance.now() - this.hostSeen > (this.everHost ? 5000 : 30000)) {
+          const was = this.everHost;
+          this.leave(); this.msg = was ? 'A sala fechou: o anfitrião saiu.' : 'Não achei essa sala. Confira o código ou peça para o anfitrião criar de novo.'; this.onChange(); return;
+        }
         if (h && typeof h.r === 'number') {
           // quem chega com a luta rolando espera a próxima
           if (this.lastR < 0) this.lastR = h.r;

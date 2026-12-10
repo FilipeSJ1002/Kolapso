@@ -204,7 +204,7 @@ export class Menu {
     this.panel = panel;
     this.render();
     if (panel === 'main') this.focusGo(from !== 'main' ? from : this.lastMain);
-    else this.body.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true });
+    else this.body.querySelector<HTMLElement>('button:not([disabled]):not(.ogo)')?.focus({ preventScroll: true });
   }
 
   private back() {
@@ -406,11 +406,12 @@ export class Menu {
     if (o.state === 'connecting' || o.state === 'idle') sub = 'Conectando…';
     else if (o.state === 'off') {
       sub = 'Indisponível aqui';
-      top = `<p class="mnote">O online funciona com o jogo aberto no Claude, por quem entrou com a própria conta. Para jogar com amigos, convide cada um pelo botão <b>Compartilhar</b> do jogo (por e-mail). Quem abre só pelo link público não entra nas salas.</p>`;
+      top = `<p class="mnote">Não deu para ligar o online agora. Confira a internet e abra de novo. A versão baixada para jogar sem internet não tem online.</p>`;
     } else if (o.state === 'lobby') {
       sub = 'Salas abertas agora';
-      top = `<label class="onick"><span class="caps">Seu nome</span><input id="oNick" maxlength="16" value="${esc(o.name)}" autocomplete="off" spellcheck="false"></label>`;
-      act = `<button class="mb primary" data-o="create">Criar sala</button>`;
+      top = `<label class="onick"><span class="caps">Seu nome</span><input id="oNick" maxlength="16" value="${esc(o.name)}" autocomplete="off" spellcheck="false"></label>
+        <label class="onick"><span class="caps">Tem um código?</span><span class="ocode"><input id="oCode" maxlength="5" placeholder="ex.: k7m2q" autocomplete="off" spellcheck="false"><button class="ogo" data-o="code">Entrar</button></span></label>`;
+      act = `<button class="mb primary" data-o="create">Criar sala</button>${o.direct ? '<p class="onote">Sem conta: os navegadores se ligam direto. As salas levam alguns segundos para aparecer, e em redes muito fechadas (empresa, escola, alguns dados móveis) pode não conectar.</p>' : ''}`;
     } else {
       const maps = MAPS.filter((m) => !m.soon), ids = HEROES.map((h) => h.id);
       sub = o.isHost ? `Sua sala · ${o.code.toUpperCase()}` : `Sala ${o.code.toUpperCase()}`;
@@ -444,7 +445,7 @@ export class Menu {
     const msg = o.msg ? `<p class="onote">${esc(o.msg)}</p>` : '';
     if (o.state === 'lobby') {
       const L = o.salas();
-      const list = L.length ? L.map((s) => `<button class="mb osala" data-sala="${s.c}"${s.o ? '' : ' disabled'}><b>${esc(s.n)}</b><span>${esc(s.m)} · ${s.k} ${s.k === 1 ? 'jogador' : 'jogadores'}${s.o ? '' : ' · lutando'}</span></button>`).join('')
+      const list = L.length ? L.map((s) => `<button class="mb osala" data-sala="${s.c}"${s.o ? '' : ' disabled'}><b>${esc(s.n)}</b><span>${s.m ? esc(s.m) + ' · ' : ''}${s.k} ${s.k === 1 ? 'jogador' : 'jogadores'}${s.o ? '' : ' · lutando'}</span></button>`).join('')
         : '<p class="onote">Nenhuma sala aberta. Crie uma e chame os amigos.</p>';
       return msg + list;
     }
@@ -461,7 +462,7 @@ export class Menu {
         const m = MAPS.find((x) => x.id === hc.map)?.name ?? '';
         info = `${m} · ${hc.mode === 'teams' ? 'equipes' : 'todos contra todos'} · ${hc.lives} ${hc.lives === 1 ? 'vida' : 'vidas'}${hc.bots ? ` · ${hc.bots} ${hc.bots === 1 ? 'bot' : 'bots'}` : ''}. ${hc.phase === 'play' ? 'Luta rolando: você entra na próxima.' : 'Esperando o anfitrião começar.'}`;
       }
-    } else info = ps.length < 2 ? `Chame amigos: eles veem sua sala em ${o.kind.key === 'c' ? 'Combate' : 'Titãs'} › Jogar online.` : 'Todos prontos? Comece.';
+    } else info = ps.length < 2 ? `Chame amigos: eles veem sua sala em ${o.kind.key === 'c' ? 'Combate' : 'Titãs'} › Jogar online, ou entram com o código ${o.code.toUpperCase()}.` : 'Todos prontos? Comece.';
     return `${msg}<ul class="oplayers">${li}</ul><p class="onote">${esc(info)}</p>`;
   }
   private bindOnline() {
@@ -472,11 +473,17 @@ export class Menu {
       nick.addEventListener('change', () => o.setName(nick.value));
       nick.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { o.setName(nick.value); nick.blur(); } if (e.key === 'Escape') nick.blur(); });
     }
+    const code = this.body.querySelector<HTMLInputElement>('#oCode');
+    code?.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') this.body.querySelector<HTMLElement>('[data-o="code"]')?.click(); if (e.key === 'Escape') code.blur(); });
     this.body.querySelectorAll<HTMLElement>('[data-o]').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation(); this.onSound?.('ok');
       const a = b.dataset.o;
       if (a === 'create') void o.create();
-      else if (a === 'leave') o.leave();
+      else if (a === 'code') {
+        const c = (this.body.querySelector<HTMLInputElement>('#oCode')?.value ?? '').trim().toLowerCase();
+        if (/^[a-z0-9]{5}$/.test(c)) void o.join(c);
+        else { o.msg = 'O código tem 5 letras ou números.'; this.refreshOnline(); }
+      } else if (a === 'leave') o.leave();
       else if (a === 'start') { this.persist(); const m = o.start(); if (m) { o.msg = m; this.refreshOnline(); } }
     }));
     this.body.querySelector('.odyn')?.addEventListener('click', (e) => {
@@ -489,7 +496,7 @@ export class Menu {
   refreshOnline() {
     const o = this.onl;
     if (this.root.hidden || (this.panel !== 'online' && this.panel !== 'onlinec') || !o) return;
-    if (o.state !== this.onlineState) { this.render(); this.body.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true }); return; }
+    if (o.state !== this.onlineState) { this.render(); this.body.querySelector<HTMLElement>('button:not([disabled]):not(.ogo)')?.focus({ preventScroll: true }); return; }
     const d = this.body.querySelector('.odyn');
     if (d) { const h = this.onlineDyn(); if ((d as HTMLElement).dataset.h !== h) { d.innerHTML = h; (d as HTMLElement).dataset.h = h; } }
   }

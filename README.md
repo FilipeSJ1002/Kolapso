@@ -10,6 +10,10 @@ Jogo de voxels no navegador em que tudo quebra: prédios desabam andar por andar
 - **Combate**: tiro em primeira pessoa numa cidade em ruínas, à noite. Não há barra de vida: o corpo avisa. Contra bots ou online.
 - **Destruição**: mapas de cubinhos (ilha, floresta, cidade grande, ponte, Londres, Paris) para destruir com marreta, bombas, canhão, fogo, tornado, terremoto e tsunami.
 
+## Online
+
+Não precisa de conta. Em **Titãs › Jogar online** ou **Combate › Jogar online**, alguém cria a sala e os outros entram pela lista ou pelo código de 5 letras. Os navegadores se ligam direto uns aos outros (WebRTC); servidores públicos só ajudam a se encontrarem. Em redes muito fechadas (algumas empresas, escolas e dados móveis) a ligação direta pode não sair.
+
 ## Rodar no computador
 
 Precisa do [Node.js](https://nodejs.org) 22 ou mais novo.
@@ -25,4 +29,4 @@ Cada envio para a branch `main` publica o jogo sozinho no GitHub Pages.
 
 ## Feito com
 
-TypeScript, [Three.js](https://threejs.org) e [Vite](https://vite.dev).
+TypeScript, [Three.js](https://threejs.org), [Vite](https://vite.dev) e [Trystero](https://github.com/dmotz/trystero).

@@ -467,6 +467,10 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 .onick { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 8px; font: 600 11px/1 var(--display); letter-spacing: .18em; color: var(--faint); }
 .onick input { font: 600 20px/1 var(--display); letter-spacing: .06em; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid var(--line-hi); border-radius: 3px; padding: 10px 12px; outline: none; }
 .onick input:focus { border-color: var(--ember); background: rgba(255, 255, 255, .08); }
+.ocode { display: flex; gap: 8px; }
+.ocode input { flex: 1; min-width: 0; }
+.ogo { font: 600 16px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--text); background: rgba(255, 255, 255, .06); border: 1px solid var(--line-hi); border-radius: 3px; padding: 0 16px; cursor: pointer; }
+.ogo:hover, .ogo:focus-visible { border-color: var(--ember); background: rgba(255, 255, 255, .1); outline: none; }
 .odyn { display: flex; flex-direction: column; margin: 6px 0; }
 .mb.osala { flex-direction: column; align-items: flex-start; gap: 4px; font-size: 22px; }
 .mb.osala span { font: 500 13px/1.2 var(--sans); letter-spacing: 0; text-transform: none; color: var(--faint); }
