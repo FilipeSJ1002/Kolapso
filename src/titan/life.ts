@@ -1,5 +1,6 @@
 // A cidade reage à briga dos Titãs: gente correndo e gritando, sirenes que crescem com o estrago
 // e um helicóptero de reportagem rodeando a luta (que cai rodando se alguém acertar).
+import { perf } from '../perf';
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Hero } from './hero';
@@ -46,9 +47,9 @@ export class CityLife {
   private sky: Skyline | null = null;
   constructor(public g: Game, urban: boolean) {
     this.lastDestroyed = g.stats.destroyed;
-    if (urban) g.critters.crowd(70);
+    if (urban) g.critters.crowd([70, 36, 14][perf.lite]);
     // na cidade grande, a metrópole continua até o horizonte
-    if (g.map.id === 'cidade') this.sky = new Skyline(g.render.scene, CITY.GY + 1);
+    if (g.map.id === 'cidade' && perf.lite < 2) this.sky = new Skyline(g.render.scene, CITY.GY + 1);
   }
 
   update(dt: number, heroes: Hero[], listener: THREE.Vector3) {

@@ -20,7 +20,7 @@ import { FpsLink } from './fps/net';
 import { gunById } from './fps/guns';
 import type { DuelCfg } from './titan/duel';
 import { heroById } from './titan/heroes';
-import { initInput } from './input';
+import { initInput, keyName, keyOf } from './input';
 import { DEFAULT_CFG, type MatchCfg } from './fps/combat';
 import { Menu } from './menu';
 import { Preview } from './fps/preview';
@@ -760,7 +760,8 @@ function setDuelKeys() {
   duel.keyNames = (i) => {
     const p = padOf(i);
     if (p && (i > 0 || pads.active)) return { punch: `${btnName(BTN.X, p.ps)}/${btnName(BTN.RT, p.ps)}`, power: btnName(BTN.LT, p.ps), special: btnName(BTN.Y, p.ps), dash: btnName(BTN.RB, p.ps), fly: btnName(BTN.LB, p.ps), swap: btnName(BTN.BACK, p.ps), grab: btnName(BTN.RS, p.ps), fin: btnName(BTN.UP, p.ps) };
-    return { punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab', grab: 'E', fin: 'R' };
+    const k = (id: string) => keyName(keyOf(id));
+    return { punch: 'Clique', power: 'Direito', special: k('q'), dash: k('run'), fly: k('light'), swap: k('tab'), grab: k('e'), fin: k('reload') };
   };
   duel.buildAbil();
 }
@@ -946,6 +947,21 @@ menu.onTitan = () => { void goTitan(); };
 (window as any).__g.startDuel = startDuel;
 menu.onSandbox = (id) => { void goSandbox(id); };
 menu.onOpts = applyOpts;
+// ---------- instalar como app (tela cheia, funciona sem internet) ----------
+let installEv: any = null;
+const standalone = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || (navigator as any).standalone === true;
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1') && !params.has('nosw')) {
+  addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+}
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEv = e; menu.refreshMain(); });
+addEventListener('appinstalled', () => { installEv = null; toast('Kolapso instalado · abra pelo ícone'); menu.refreshMain(); });
+menu.canInstall = () => !!installEv && !standalone();
+menu.onInstall = () => {
+  if (!installEv) return;
+  const ev = installEv; installEv = null;
+  ev.prompt();
+  ev.userChoice?.finally?.(() => menu.refreshMain());
+};
 menu.onBack = () => {
   if (pauseFrom === 'titan' && duel) showCPause(false);
   else if (pauseFrom === 'combat' && match?.playing) { applyArms(); showCPause(false); }

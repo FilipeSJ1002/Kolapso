@@ -1,3 +1,4 @@
+import { perf } from './perf';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -676,6 +677,7 @@ export class Render {
   setQuality(q: number) {
     q = Math.max(0, Math.min(3, q | 0));
     this.quality = q;
+    perf.lite = q === 0 ? 2 : q === 1 ? 1 : 0;
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const pr = [0.55, Math.min(dpr, 1) * 0.8, Math.min(dpr, 1.25), dpr][q] * this.ovr.res;
     this.renderer.setPixelRatio(pr);
@@ -688,11 +690,13 @@ export class Render {
     this.smaa.enabled = q > 1;
     this.bloom.enabled = q > 0 && this.ovr.bloom;
     this.vol.enabled = q > 0 && this.ovr.vol;
-    if (this.sun.castShadow !== this.ovr.shadows) this.sun.castShadow = this.ovr.shadows;
+    // na mínima, sem sombra do sol (é o que mais pesa)
+    const sh = this.ovr.shadows && q > 0;
+    if (this.sun.castShadow !== sh) this.sun.castShadow = sh;
     this.vol.setQuality(q);
     this.applyFog();
     this.finish.enabled = q > 0 || this.nvg > 0.001;
-    const ms = q <= 1 ? 2048 : 4096;
+    const ms = q === 1 ? 1024 : q === 2 ? 2048 : 4096;
     if (this.sun.shadow.mapSize.x !== ms) {
       this.sun.shadow.mapSize.set(ms, ms);
       this.sun.shadow.map?.dispose(); (this.sun.shadow as any).map = null;

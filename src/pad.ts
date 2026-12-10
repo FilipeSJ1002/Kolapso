@@ -4,6 +4,37 @@ export const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8
 const N = 17;
 const DEAD = 0.18;
 
+// ---- botões trocados pela pessoa ----
+// O jogo lê sempre o botão "lógico" (o padrão da ação); aqui ele vem do botão físico escolhido.
+// Trocar um botão já usado troca os dois de lugar. Start não troca (é a saída do menu).
+const PKEY = 'padmap';
+let custom: Record<number, number> = {};
+const map: number[] = Array.from({ length: N }, (_, i) => i);
+function rebuild() { for (let i = 0; i < N; i++) map[i] = custom[i] ?? i; }
+let loaded = false;
+async function load() {
+  if (loaded) return; loaded = true;
+  const { store } = await import('./store');
+  custom = store.get<Record<number, number>>(PKEY) ?? {};
+  rebuild();
+}
+async function save() { const { store } = await import('./store'); store.set(PKEY, { ...custom }); }
+/** botão físico que faz a ação do botão lógico `i` */
+export function padPhys(i: number) { return map[i]; }
+export function setPadBind(logical: number, phys: number) {
+  const old = map[logical];
+  const other = map.findIndex((p, j) => j !== logical && p === phys);
+  const next: Record<number, number> = { ...custom, [logical]: phys };
+  if (other >= 0) next[other] = old;
+  for (const k of Object.keys(next)) if (next[+k] === +k) delete next[+k];
+  custom = next; rebuild(); void save();
+}
+export function resetPadBinds() { custom = {}; rebuild(); void save(); }
+/** Quem espera o próximo botão (painel de botões). Recebe o botão físico. */
+let capture: ((phys: number) => void) | null = null;
+let waitUp = false;
+export function capturePad(fn: ((phys: number) => void) | null) { capture = fn; }
+
 function stick(x: number, y: number): [number, number] {
   const m = Math.hypot(x, y);
   if (m < DEAD) return [0, 0];
@@ -14,6 +45,8 @@ function stick(x: number, y: number): [number, number] {
 export class Pad {
   id = '';
   b: boolean[] = new Array(N).fill(false);
+  /** botões físicos (antes da troca) */
+  raw: boolean[] = new Array(N).fill(false);
   prev: boolean[] = new Array(N).fill(false);
   lx = 0; ly = 0; rx = 0; ry = 0; lt = 0; rt = 0;
   lastUse = 0;
@@ -28,16 +61,34 @@ export class Pad {
     this.id = g.id;
     // o da Sony às vezes aparece só como "Wireless Controller"; o do Xbox também tem essas palavras
     this.ps = /054c|playstation|dualsense|dualshock/i.test(g.id) || (/wireless controller/i.test(g.id) && !/xbox|045e/i.test(g.id));
+    void load();
     for (let i = 0; i < N; i++) this.prev[i] = this.b[i];
     let used = false;
+    const val: number[] = [], on: boolean[] = [];
     for (let i = 0; i < N; i++) {
       const bt = g.buttons[i];
-      const v = bt ? (i === BTN.LT || i === BTN.RT ? bt.value : bt.pressed ? 1 : bt.value) : 0;
-      const on = i === BTN.LT || i === BTN.RT ? v > 0.33 : v > 0.5;
-      this.b[i] = on;
-      if (on) used = true;
-      if (i === BTN.LT) this.lt = v; else if (i === BTN.RT) this.rt = v;
+      val[i] = bt ? (i === BTN.LT || i === BTN.RT ? bt.value : bt.pressed ? 1 : bt.value) : 0;
+      on[i] = i === BTN.LT || i === BTN.RT ? val[i] > 0.33 : val[i] > 0.5;
+      if (on[i]) used = true;
     }
+    // esperando um botão novo: o primeiro apertado vai para o painel (e não mexe no menu)
+    if (capture) {
+      const hit = on.findIndex((x, i) => x && !this.raw[i] && i !== BTN.START && i < 16);
+      for (let i = 0; i < N; i++) this.raw[i] = on[i];
+      if (hit >= 0) { const fn = capture; capture = null; waitUp = true; fn(hit); }
+      this.b.fill(false); this.prev.fill(false);
+      this.lastUse = performance.now();
+      return;
+    }
+    for (let i = 0; i < N; i++) {
+      this.raw[i] = on[i];
+      const ph = map[i];
+      this.b[i] = on[ph];
+      if (i === BTN.LT) this.lt = val[ph]; else if (i === BTN.RT) this.rt = val[ph];
+    }
+    // logo depois de trocar, um botão ainda apertado não conta como "apertou agora"
+    for (let i = 0; i < N; i++) if (this.b[i] && !this.prev[i] && waitUp) this.prev[i] = true;
+    if (!on.some(Boolean)) waitUp = false;
     // sem mapeamento padrão, o direcional às vezes vem como eixo (eixo 9 em alguns controles)
     [this.lx, this.ly] = stick(g.axes[0] ?? 0, g.axes[1] ?? 0);
     [this.rx, this.ry] = stick(g.axes[2] ?? 0, g.axes[3] ?? 0);
@@ -88,7 +139,8 @@ class Pads {
 export const pads = new Pads();
 
 /** Nome do botão como aparece no controle. */
-export function btnName(i: number, ps = pads.main?.ps ?? false) {
+export function btnName(i: number, ps = pads.main?.ps ?? false, raw = false) {
+  if (!raw) i = map[i] ?? i;
   const X = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', '↑', '↓', '←', '→'];
   const P = ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Share', 'Options', 'L3', 'R3', '↑', '↓', '←', '→'];
   return (ps ? P : X)[i] ?? '?';

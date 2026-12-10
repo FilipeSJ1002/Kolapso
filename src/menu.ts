@@ -13,7 +13,7 @@ import { HEROES, heroById } from './titan/heroes';
 import { DEFAULT_DUEL, DIFF_T, type DuelCfg } from './titan/duel';
 import type { OnlineUI } from './titan/lobby';
 import { CHAPTERS, STORY_KEY } from './titan/story';
-import { BTN, btnName, pads } from './pad';
+import { BTN, btnName, pads, capturePad, setPadBind, resetPadBinds } from './pad';
 
 export interface FpsSave { prefs: Prefs; look: Look; loadout: Loadout; cfg: MatchCfg }
 /** quality: -1 automática, 0..3 fixa */
@@ -59,6 +59,13 @@ const SKINS: Named[] = [
 const HAIRS: Named[] = [{ n: 'Castanho-escuro', c: 0x2a1d14 }, { n: 'Castanho', c: 0x4a3022 }, { n: 'Preto', c: 0x1a1412 }, { n: 'Loiro', c: 0x8a6a3c }, { n: 'Grisalho', c: 0x6a6a6a }, { n: 'Ruivo', c: 0x8a3e1e }];
 const DIFFS = ['Recruta', 'Soldado', 'Veterano'];
 const Q_LABEL = ['Mínima', 'Leve', 'Média', 'Alta'];
+/** botões que dá para trocar, com o que fazem em cada modo */
+const PAD_ROWS: [number, string][] = [
+  [BTN.A, 'Pular · subir'], [BTN.B, 'Agachar · descer'], [BTN.X, 'Soco · recarregar'], [BTN.Y, 'Especial · trocar arma'],
+  [BTN.LB, 'Voar · curar'], [BTN.RB, 'Disparada · granada'], [BTN.LT, 'Poder · mirar'], [BTN.RT, 'Soco · atirar'],
+  [BTN.LS, 'Correr'], [BTN.RS, 'Agarrar · olhar o corpo'], [BTN.UP, 'Golpe final · lanterna'], [BTN.DOWN, 'Visão noturna'],
+  [BTN.LEFT, 'Inclinar esq.'], [BTN.RIGHT, 'Inclinar dir.'], [BTN.BACK, 'Trocar herói · placar'],
+];
 
 function gunStats(id: string) {
   const d = gunById(id);
@@ -97,7 +104,7 @@ export const keysHtml = (list: [string[], string][]) => list.map(([k, t]) => `<s
 export const COMBAT_KEYS = KEYS_COMBAT;
 export const KEYS_TITAN: [string[], string][] = [
   [['W', 'A', 'S', 'D'], 'Andar / voar'], [['Espaço'], 'Pular / subir'], [['C'], 'Descer'], [['F'], 'Voar ou pousar'],
-  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'], [['Tab'], 'Trocar de herói (livre)'],
+  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'], [['E'], 'Agarrar / arremessar'], [['R'], 'Golpe final (barra cheia)'], [['Tab'], 'Trocar de herói (livre)'],
 ];
 // no controle (nomes dos botões como estão nele: Xbox ou PlayStation)
 const b = (...i: number[]) => i.map((x) => btnName(x));
@@ -105,7 +112,7 @@ const STICKS: [string[], string][] = [[['Analógico esq.'], 'Andar'], [['Analóg
 export const padKeysTitan = (): [string[], string][] => [
   [['Analógico esq.'], 'Andar / voar'], [['Analógico dir.'], 'Olhar'], [b(BTN.A), 'Pular / subir'], [b(BTN.B), 'Descer'], [b(BTN.LB), 'Voar ou pousar'],
   [b(BTN.X, BTN.RT), 'Soco (segure: carregado)'], [b(BTN.LT), 'Poder'], [b(BTN.Y), 'Especial'], [b(BTN.RB), 'Correr / disparada'],
-  [b(BTN.BACK), 'Trocar de herói (livre)'], [b(BTN.START), 'Pausa'],
+  [b(BTN.RS), 'Agarrar / arremessar'], [b(BTN.UP), 'Golpe final (barra cheia)'], [b(BTN.BACK), 'Trocar de herói (livre)'], [b(BTN.START), 'Pausa'],
 ];
 export const padKeysCombat = (): [string[], string][] => [
   ...STICKS, [b(BTN.LS), 'Correr'], [b(BTN.A), 'Pular'], [b(BTN.B), 'Agachar'], [b(BTN.RT), 'Atirar'], [b(BTN.LT), 'Mirar'],
@@ -145,6 +152,11 @@ export class Menu {
   onSandbox: ((id: string) => void) | null = null;
   onPreview: ((what: { gun: string; color: number } | { look: Look } | null) => void) | null = null;
   onOpts: (() => void) | null = null;
+  /** redesenha o menu principal se ele estiver aberto (o botão de instalar aparece/some) */
+  refreshMain() { if (!this.root.hidden && this.panel === 'main') this.render(); }
+  /** o navegador deixa instalar como app */
+  canInstall: (() => boolean) | null = null;
+  onInstall: (() => void) | null = null;
   /** "Voltar" quando o menu foi aberto pela pausa */
   onBack: (() => void) | null = null;
   private pauseRoot = '';
@@ -235,7 +247,7 @@ export class Menu {
     this.onSound?.('back');
     if (this.panel === 'online' || this.panel === 'onlinec') { const o = this.onl; if (o?.state === 'room') o.leave(); else this.go(this.panel === 'online' ? 'titan' : 'combat'); return; }
     if (this.panel === 'story') { this.go('titan'); return; }
-    if (this.panel === 'video' || this.panel === 'keys') { captureNext(null); this.waitKey = ''; this.go('opts'); return; }
+    if (this.panel === 'video' || this.panel === 'keys' || this.panel === 'padkeys') { captureNext(null); capturePad(null); this.waitKey = ''; this.waitPad = -1; this.go('opts'); return; }
     // aberto direto da pausa (ex.: trocar armas no meio da partida): voltar fecha e retorna à pausa
     if (this.pauseMode && this.panel === this.pauseRoot) { this.close(); this.onBack?.(); return; }
     if (this.pauseMode && this.panel !== 'locker' && this.panel !== 'arsenal' && this.panel !== 'combat' && this.panel !== 'destroy' && this.panel !== 'titan') { this.close(); this.onBack?.(); return; }
@@ -327,6 +339,7 @@ export class Menu {
     else if (p === 'opts') html = this.optsHtml();
     else if (p === 'video') html = this.videoHtml();
     else if (p === 'keys') html = this.keysHtml();
+    else if (p === 'padkeys') html = this.padKeysHtml();
     else if (p === 'controls') html = this.controlsHtml();
     else if (p === 'achs') html = this.achsHtml();
     else if (p === 'online' || p === 'onlinec') html = this.onlineHtml();
@@ -358,6 +371,9 @@ export class Menu {
       else if (g === 'play-titan') { this.persist(); this.onTitan?.(); }
       else if (g.startsWith('chap:')) this.onStory?.(+g.slice(5));
       else if (g === 'keys-reset') { resetBinds(); this.render(); }
+      else if (g === 'install') this.onInstall?.();
+      else if (g === 'pad-reset') { resetPadBinds(); this.render(); }
+      else if (g === 'lite') { const o = this.opts; o.quality = 1; o.vol = false; o.ao = false; o.res = Math.min(o.res, 0.85); this.persist(); this.onOpts?.(); this.onSound?.('ok'); this.render(); }
       else if (g.startsWith('map:')) this.onSandbox?.(g.slice(4));
       else { if (p === 'main') this.lastMain = g; this.go(g); }
     }));
@@ -396,7 +412,8 @@ export class Menu {
       return `<button class="mb" data-go="${it.go}" data-desc="${esc(it.desc)}"${off}>${esc(it.label)}</button>`;
     }).join('');
     const first = MAIN_ITEMS.find((x) => x.go === this.lastMain) ?? MAIN_ITEMS[0];
-    return `${items}${this.pauseMode ? this.backBtn() : ''}<p class="mdesc">${esc(first.desc)}</p>`;
+    const inst = !this.pauseMode && this.canInstall?.() ? `<button class="mb ghost" data-go="install" data-desc="Abre em janela própria, em tela cheia, e funciona sem internet">Instalar o jogo</button>` : '';
+    return `${items}${inst}${this.pauseMode ? this.backBtn() : ''}<p class="mdesc">${esc(first.desc)}</p>`;
   }
 
   private combatHtml() {
@@ -654,7 +671,7 @@ export class Menu {
       { sec: 'Controle', label: 'Sensibilidade do analógico', value: () => o.padSens.toFixed(1), step: (d) => { o.padSens = Math.max(0.4, Math.min(2.5, Math.round((o.padSens + d * 0.1) * 10) / 10)); } },
       { label: 'Inverter vertical', value: () => (o.padInvert ? 'Sim' : 'Não'), step: () => { o.padInvert = !o.padInvert; } },
     ];
-    return `${this.head('Ajustes', 'Opções')}${this.rowsHtml(rows)}<button class="mb" data-go="keys">Teclas</button>${this.backBtn()}`;
+    return `${this.head('Ajustes', 'Opções')}${this.rowsHtml(rows)}<button class="mb" data-go="lite">Modo PC fraco</button><button class="mb" data-go="keys">Teclas</button><button class="mb" data-go="padkeys">Botões do controle</button>${this.backBtn()}`;
   }
 
   private videoHtml() {
@@ -678,6 +695,30 @@ export class Menu {
     return `${this.head('Opções', 'Teclas', 'Clique e aperte a tecla nova · Esc cancela')}${this.rowsHtml(rows)}
       <button class="mb ghost" data-go="keys-reset">Voltar ao padrão</button>
       ${this.backBtn()}`;
+  }
+
+  private padKeysHtml() {
+    const has = pads.list.length > 0;
+    const rows: Row[] = PAD_ROWS.map(([b, t]) => ({ label: t, value: () => (this.waitPad === b ? 'Aperte um botão…' : btnName(b)), step: () => { this.askPad(b); } }));
+    return `${this.head('Opções', 'Botões do controle', has ? 'Escolha a ação e aperte o botão novo no controle · Esc cancela' : 'Ligue um controle e aperte um botão nele')}${this.rowsHtml(rows)}
+      <button class="mb ghost" data-go="pad-reset">Voltar ao padrão</button>
+      <p class="mnote">Trocar para um botão que já tem função troca os dois de lugar. Start continua sendo a pausa.</p>
+      ${this.backBtn()}`;
+  }
+  private waitPad = -1;
+  private askPad(b: number) {
+    if (!pads.list.length) return;
+    this.waitPad = b;
+    this.render();
+    const done = () => {
+      this.waitPad = -1;
+      this.render();
+      const i = PAD_ROWS.findIndex(([x]) => x === b);
+      this.body.querySelector<HTMLElement>(`[data-row="${i}"]`)?.focus({ preventScroll: true });
+    };
+    capturePad((phys) => { setPadBind(b, phys); this.onSound?.('ok'); done(); });
+    // Esc no teclado cancela
+    captureNext((code) => { if (code === 'Escape') { capturePad(null); done(); } else captureNext(null); });
   }
 
   private waitKey = '';

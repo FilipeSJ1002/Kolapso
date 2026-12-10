@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { liteK } from './perf';
 import { GRAVITY, MAX_DEBRIS, SX, SY, SZ, DY, DZ } from './config';
 import { KEEP, LEAFY, SOUND, SOLID, voxelColorLinear, M, S_WATER } from './materials';
 import { WATER_SPREAD } from './water';
@@ -45,10 +46,10 @@ export class Debris {
     scene.add(this.mesh);
   }
 
-  get free() { return MAX_DEBRIS - this.n; }
+  get free() { return Math.max(0, ((MAX_DEBRIS * liteK()) | 0) - this.n); }
 
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, m: number, tint: number, size: number, flags = 0, cx = x, cy = y, cz = z): boolean {
-    if (this.n >= MAX_DEBRIS) return false;
+    if (this.n >= MAX_DEBRIS * liteK()) return false;
     const i = this.n++;
     this.px[i] = x; this.py[i] = y; this.pz[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;

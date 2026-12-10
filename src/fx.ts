@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { liteK } from './perf';
 import { GRAVITY } from './config';
 import type { Flow } from './nature';
 
@@ -66,7 +67,8 @@ class SpriteSet {
 
   spawn(type: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, r: number, g: number, b: number, a: number, grow = 1) {
     let i = this.n;
-    if (i >= this.max) i = (Math.random() * this.max) | 0; else this.n++;
+    const cap = (this.max * liteK()) | 0;
+    if (i >= cap) i = (Math.random() * cap) | 0; else this.n++;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
     this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
     this.siz[i] = size; this.rot[i] = Math.random() * 6.28;
