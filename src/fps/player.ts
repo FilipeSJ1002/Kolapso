@@ -98,6 +98,7 @@ export class Player implements PlayerLike {
   inspK = 0;
   private savedYaw = 0; private savedPitch = 0; private wasTP = false;
   healLook = 0;
+  private healLeg = false;
   private healYaw = 0; private healPitch = 0;
   onMsg: ((txt: string, sub: string) => void) | null = null;
 
@@ -216,9 +217,15 @@ export class Player implements PlayerLike {
     this.eyeY += (eye.y - this.eyeY) * (1 - Math.exp(-dt * 20));
     // olhar: na cura, a cabeça vira para a ferida
     this.healLook = approach(this.healLook, healing && b.healPart >= 0 && b.healPart !== PT.HEAD ? 1 : 0, dt * 2.5);
+    if (healing && b.healPart >= 0) this.healLeg = b.healPart >= PT.THIGHL;
+    // olhando para a perna, o próprio tronco tampa a vista: some enquanto a cabeça está abaixada
+    b.setVisible(PT.TORSO, !(fp && this.healLeg && this.healLook > 0.3));
     let yaw = s.yaw, pitch = s.pitch;
     if (this.healLook > 0) {
+      // mira a partir da cabeça já inclinada (ver abaixo)
+      const lk = smooth(0, 1, this.healLook) * (this.healLeg ? 0.48 : 0.22);
       _v.copy(s.healPos).sub(eye);
+      _v.x += Math.sin(this.healYaw) * lk; _v.z += Math.cos(this.healYaw) * lk; _v.y += 0.16 * lk / 0.48;
       const ty = Math.atan2(-_v.x, -_v.z), tpch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z));
       if (healing) { this.healYaw = ty; this.healPitch = clamp(tpch, -1.4, 0.4); }
       const k = smooth(0, 1, this.healLook);
@@ -232,6 +239,13 @@ export class Player implements PlayerLike {
     this.roll += (-s.in.lean * 0.12 + s.rig.flY * 0.5 - this.roll) * (1 - Math.exp(-dt * 10));
     const wob = Math.sin(this.time * 0.9) * 0.03 * lowB;
     const fpPos = _a.set(eye.x, this.eyeY, eye.z);
+    if (this.healLook > 0) {
+      // curando: a cabeça se inclina por cima da ferida (sai de dentro do peito e enxerga o membro)
+      const lk = smooth(0, 1, this.healLook) * (this.healLeg ? 0.48 : 0.22);
+      fpPos.x += -Math.sin(this.healYaw) * lk;
+      fpPos.z += -Math.cos(this.healYaw) * lk;
+      fpPos.y -= 0.16 * lk / 0.48;
+    }
     const fpPitch = pitch + s.rig.flP * 0.35 + this.kickR * 0.15 + (Math.random() - .5) * sk * 0.05;
     const fpYaw = yaw + (Math.random() - .5) * sk * 0.05 + Math.sin(this.time * 0.7) * 0.02 * lowB;
     if (this.inspK > 0.001) {
@@ -676,7 +690,7 @@ export class Player implements PlayerLike {
     _q.setFromRotationMatrix(_m);
     cam.quaternion.slerp(_q, 1 - Math.exp(-dt * 4));
     if (Math.abs(cam.fov - this.baseFov) > 0.01) { cam.fov = this.baseFov; cam.updateProjectionMatrix(); }
-    for (const k2 of [PT.HEAD, PT.UARML, PT.UARMR, PT.FARML, PT.FARMR]) this.s.body.setVisible(k2, true);
+    for (const k2 of [PT.HEAD, PT.TORSO, PT.UARML, PT.UARMR, PT.FARML, PT.FARMR]) this.s.body.setVisible(k2, true);
     if (this.deadT > 9 && !this.c.over) this.c.respawn(this.s);
   }
 
