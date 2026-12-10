@@ -51,6 +51,10 @@ export interface Look {
   hairStyle?: number;
   /** físico: 0 normal, 1 atlético, 2 brutamontes, 3 esguio */
   build?: number;
+  /** símbolo do peito: 0 losango, 1 raio, 2 chama, 3 escudo, 4 estrela */
+  sigil?: number;
+  /** tiara na testa (cor do emblema) */
+  tiara?: number;
 }
 export const DEFAULT_LOOK: Look = {
   skin: 0xc68a64, hair: 0x2a1d14, top: 0x55603f, pants: 0x47513a, camo: 1, vest: 0x3a3f2c, armor: 1, gear: 0x2d3224,
@@ -87,6 +91,25 @@ const pelvisRule: Rule = (x, y, z) => {
   return B.FLESH;
 };
 
+/** Desenho do símbolo do peito (x de -4,5 a 4,5; y em torno de 44,5). */
+function sigilAt(kind: number, x: number, y: number) {
+  const ax = Math.abs(x), v = y - 44.5;
+  switch (kind) {
+    case 1: { // raio em zigue-zague
+      if (v > 3 || v < -3) return false;
+      const c = v > 0 ? 0.5 + (v - 0.5) * 0.6 : -0.5 + (v + 0.5) * 0.6; // linha inclinada, com dente no meio
+      return Math.abs(x - c - (v > -0.6 && v < 0.6 ? 0 : v > 0 ? -1 : 1)) <= 1;
+    }
+    case 2: // chama: larga em baixo, ponta em cima
+      return v >= -2.5 && v <= 3 && ax <= 2.5 - (v + 2.5) * 0.42 + (v < -1 ? 0 : 0.4) && !(v > 1.5 && ax < 0.6 && x > 0);
+    case 3: // escudo
+      return v >= -3 && v <= 2.5 && ax <= (v > 0.5 ? 3 : 3 + (v - 0.5) * 0.9);
+    case 4: // estrela
+      return (ax <= 0.5 && Math.abs(v) <= 3) || (Math.abs(v) <= 0.5 && ax <= 3) || (ax <= 1.5 && Math.abs(v) <= 1.5) || (Math.abs(ax - Math.abs(v)) < 0.6 && ax <= 2.5);
+    default: return ax + Math.abs(v) * 0.85 <= 2.6; // losango
+  }
+}
+
 const torsoRule: Rule = (x, y, z, lk) => {
   const ax = Math.abs(x);
   if (z < -4) { // bolsos de pente
@@ -104,7 +127,7 @@ const torsoRule: Rule = (x, y, z, lk) => {
   if (y > 49 && ax >= 4) return 0;
   const d = Math.min(5.5 - ax, 3 - az, y > 49 ? 0.5 : 9);
   if (x === 0 && z === 1.5) return d <= 0.5 ? B.CLOTH : B.BONE; // coluna
-  if (d <= 0.5) return lk.suit && z === -2.5 && Math.abs(x) + Math.abs(y - 44.5) * 0.85 <= 2.6 ? B.EMBLEM : B.CLOTH;
+  if (d <= 0.5) return lk.suit && z === -2.5 && sigilAt(lk.sigil ?? 0, x, y) ? B.EMBLEM : B.CLOTH;
   if (d <= 1.5) {
     if (y > 48 && y < 49) return B.BONE; // clavícula
     if (y > 41 && y < 48 && ((y - 41.5) % 2) === 0) return B.BONE; // costelas
@@ -143,6 +166,7 @@ const headRule: Rule = (x, y, z, lk) => {
   const d = Math.min(3 - ax, 3.5 - az, 59 - y, y - 52);
   if (d <= 0.5) {
     if (lk.mask === 2 && (y === 55.5 || y === 56.5) && !(z === -3 && y === 55.5 && ax === 1.5)) return B.MASK; // máscara de faixa
+    if (lk.tiara && y === 57.5 && (z === -3 || ax === 2.5)) return B.EMBLEM;
     if (z === -3) {
       if (y === 55.5 && ax === 1.5) return B.EYE;
       if (mask) return y === 55.5 ? B.SKIN : B.MASK;
@@ -305,8 +329,9 @@ export function cellColor(m: number, lk: Look, team: number, x: number, y: numbe
     case B.MASK: lin(lk.maskCol, out, o, j); return;
     case B.BAND: lin(lk.suit && lk.trim != null ? lk.trim : TEAM_COL[team] ?? TEAM_COL[2], out, o, 1); return;
     case B.EMBLEM: lin(lk.emblem ?? 0xffd24a, out, o, 1); return;
-    case B.GLOVE: lin(lk.glove ?? FIXED[B.GLOVE], out, o, j); return;
-    case B.BOOT: lin(lk.boot ?? FIXED[B.BOOT], out, o, j); return;
+    // punho da luva e cano da bota com a cor de destaque do traje
+    case B.GLOVE: lin(lk.suit && lk.trim != null && y > 29.5 ? lk.trim : lk.glove ?? FIXED[B.GLOVE], out, o, j); return;
+    case B.BOOT: lin(lk.suit && lk.trim != null && y > 7.5 ? lk.trim : lk.boot ?? FIXED[B.BOOT], out, o, j * (lk.suit && y < 7.5 && z < -2 ? 1.12 : 1)); return;
     case B.EYE: lin(lk.eyes ?? FIXED[B.EYE], out, o, 1); return;
     default: lin(FIXED[m] ?? 0xff00ff, out, o, j);
   }

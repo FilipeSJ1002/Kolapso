@@ -41,17 +41,24 @@ const HEAD_UP = 2.75;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion();
 const _a2 = new THREE.Vector3();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
-/** Capa presa nos ombros: segue o tronco com atraso, balança com a velocidade e com o vento. */
+/** Capa presa nos ombros: tecido de verdade (pontos ligados com distância fixa, não estica),
+ *  arrastada junto com o corpo, empurrada pelo vento do movimento e sempre por trás das costas. */
 class Cape {
-  static COLS = 5; static ROWS = 9;
+  static COLS = 6; static ROWS = 10;
   mesh: THREE.Mesh;
-  private p: Float32Array;
+  private p: Float32Array; private q: Float32Array;
   private init = false;
   private t = Math.random() * 10;
+  private last = new THREE.Vector3();
   constructor(scene: THREE.Scene, color: number) {
     const g = new THREE.PlaneGeometry(1, 1, Cape.COLS - 1, Cape.ROWS - 1);
-    this.p = new Float32Array(Cape.COLS * Cape.ROWS * 3);
-    this.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide, flatShading: true }));
+    const n = Cape.COLS * Cape.ROWS * 3;
+    this.p = new Float32Array(n); this.q = new Float32Array(n);
+    // forro mais escuro por dentro: cor por vértice não dá nos dois lados, então só um degradê de cima para baixo
+    const col = new Float32Array(n), c = new THREE.Color(color);
+    for (let i = 0; i < Cape.COLS * Cape.ROWS; i++) { const f = Math.floor(i / Cape.COLS) / (Cape.ROWS - 1), k = 1 - f * 0.35; col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k; }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    this.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide, flatShading: true }));
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = true;
     scene.add(this.mesh);
@@ -59,33 +66,68 @@ class Cape {
   update(pts: Float32Array, sc: number, vel: THREE.Vector3, dt: number, vis: boolean) {
     this.mesh.visible = vis;
     if (!vis) { this.init = false; return; }
+    dt = Math.min(dt, 1 / 30);
     this.t += dt;
     const P3 = (k: number) => new THREE.Vector3(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
     const shl = P3(P.SHL), shr = P3(P.SHR), neck = P3(P.NECK), waist = P3(P.WAIST);
     const right = shr.clone().sub(shl).normalize(), up = neck.clone().sub(waist).normalize();
     const back = new THREE.Vector3().crossVectors(right, up).normalize();
-    const w = shl.distanceTo(shr) * 1.15, len = 3.6 * sc;
-    // topo: atrás da linha dos ombros, um pouco abaixo do pescoço
-    const top = shl.clone().add(shr).multiplyScalar(0.5).addScaledVector(up, -0.15 * sc).addScaledVector(back, 0.45 * sc);
-    // para onde cai: para baixo, para trás do corpo e contra o movimento
-    const sp = Math.min(1, vel.length() / 40);
-    const fall = new THREE.Vector3(0, -1, 0).addScaledVector(back, 0.25 + sp * 1.6).addScaledVector(vel, -0.012).normalize();
-    const C = Cape.COLS, R = Cape.ROWS, k = this.init ? 1 - Math.exp(-dt * 14) : 1;
-    for (let r = 0; r < R; r++) {
-      const f = r / (R - 1);
-      for (let c = 0; c < C; c++) {
-        const u = c / (C - 1) - 0.5;
-        const wave = Math.sin(this.t * (3 + sp * 6) + f * 4 + u * 2) * f * (0.12 + sp * 0.35) * sc;
-        const tx = top.x + right.x * u * w * (1 + f * 0.35) + fall.x * f * len + back.x * wave;
-        const ty = top.y + right.y * u * w * (1 + f * 0.35) + fall.y * f * len + back.y * wave;
-        const tz = top.z + right.z * u * w * (1 + f * 0.35) + fall.z * f * len + back.z * wave;
-        const o = (r * C + c) * 3, kk = r === 0 ? 1 : k * (1 - f * 0.55);
-        this.p[o] += (tx - this.p[o]) * kk; this.p[o + 1] += (ty - this.p[o + 1]) * kk; this.p[o + 2] += (tz - this.p[o + 2]) * kk;
+    const w = shl.distanceTo(shr) * 1.1, len = 3.4 * sc;
+    const top = shl.clone().add(shr).multiplyScalar(0.5).addScaledVector(up, -0.1 * sc).addScaledVector(back, 0.42 * sc);
+    const C = Cape.COLS, R = Cape.ROWS, p = this.p, q = this.q;
+    const seg = len / (R - 1);
+    const anchor = (c: number, o: THREE.Vector3) => o.copy(top).addScaledVector(right, (c / (C - 1) - 0.5) * w);
+    const tmp = new THREE.Vector3();
+    if (!this.init) {
+      for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+        anchor(c, tmp).addScaledVector(up, -r * seg).addScaledVector(back, r * seg * 0.15);
+        const o = (r * C + c) * 3; p[o] = q[o] = tmp.x; p[o + 1] = q[o + 1] = tmp.y; p[o + 2] = q[o + 2] = tmp.z;
+      }
+      this.last.copy(top); this.init = true;
+    }
+    // o tecido vai junto com o corpo (quase tudo): só a sobra vira arrasto
+    const dx = top.x - this.last.x, dy = top.y - this.last.y, dz = top.z - this.last.z;
+    this.last.copy(top);
+    const carry = Math.hypot(dx, dy, dz) > 6 * sc ? 1 : 0.9;
+    for (let i = C * 3; i < p.length; i += 3) { p[i] += dx * carry; p[i + 1] += dy * carry; p[i + 2] += dz * carry; q[i] += dx * carry; q[i + 1] += dy * carry; q[i + 2] += dz * carry; }
+    // forças: peso, vento contra o movimento e uma ondulação
+    const sp = vel.length();
+    const ax = -vel.x * 0.9, ay = -40 - vel.y * 0.9, az = -vel.z * 0.9;
+    const fl = (0.6 + Math.min(1, sp / 30) * 2.4) * sc;
+    for (let r = 1; r < R; r++) for (let c = 0; c < C; c++) {
+      const o = (r * C + c) * 3;
+      const wv = Math.sin(this.t * (5 + sp * 0.12) + r * 0.8 + c * 0.6) * fl * r / R;
+      const vx = (p[o] - q[o]) * 0.97, vy = (p[o + 1] - q[o + 1]) * 0.97, vz = (p[o + 2] - q[o + 2]) * 0.97;
+      q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
+      p[o] += vx + (ax + back.x * wv * 20) * dt * dt;
+      p[o + 1] += vy + (ay + back.y * wv * 20) * dt * dt;
+      p[o + 2] += vz + (az + back.z * wv * 20) * dt * dt;
+    }
+    // amarras: linha de cima presa nos ombros; vizinhos com distância fixa
+    for (let c = 0; c < C; c++) { anchor(c, tmp); const o = c * 3; p[o] = q[o] = tmp.x; p[o + 1] = q[o + 1] = tmp.y; p[o + 2] = q[o + 2] = tmp.z; }
+    const link = (i: number, j: number, L: number, pinI: boolean) => {
+      const ex = p[j] - p[i], ey = p[j + 1] - p[i + 1], ez = p[j + 2] - p[i + 2];
+      const d = Math.hypot(ex, ey, ez) || 1e-6, k = (d - L) / d;
+      if (pinI) { p[j] -= ex * k; p[j + 1] -= ey * k; p[j + 2] -= ez * k; return; }
+      const h = k * 0.5;
+      p[i] += ex * h; p[i + 1] += ey * h; p[i + 2] += ez * h; p[j] -= ex * h; p[j + 1] -= ey * h; p[j + 2] -= ez * h;
+    };
+    const cw = w / (C - 1);
+    for (let it = 0; it < 6; it++) {
+      for (let r = 1; r < R; r++) for (let c = 0; c < C; c++) {
+        const o = (r * C + c) * 3;
+        link(o - C * 3, o, seg, r === 1);
+        if (c > 0) link(o - 3, o, cw * (1 + r / R * 0.3), false);
+      }
+      // não entra no corpo: fica atrás do plano das costas
+      for (let i = C * 3; i < p.length; i += 3) {
+        const d = (p[i] - top.x) * back.x + (p[i + 1] - top.y) * back.y + (p[i + 2] - top.z) * back.z;
+        const minD = 0.05 * sc;
+        if (d < minD) { const m = minD - d; p[i] += back.x * m; p[i + 1] += back.y * m; p[i + 2] += back.z * m; }
       }
     }
-    this.init = true;
     const a = this.mesh.geometry.attributes.position as THREE.BufferAttribute;
-    (a.array as Float32Array).set(this.p);
+    (a.array as Float32Array).set(p);
     a.needsUpdate = true;
     this.mesh.geometry.computeVertexNormals();
   }
@@ -119,6 +161,12 @@ export class Hero {
   kills = 0; deaths = 0;
   in: HeroIn = blankIn();
   private wasPunch = false;
+  /** clique guardado durante um soco: sai assim que der (o combo não perde cliques) */
+  private punchBuf = 0;
+  private punchQ = 0;
+  /** socos dados (para testes) */
+  punches: number[] = [];
+  private fistPrev = new THREE.Vector3();
   // ---- golpes ----
   punchT = -1; punchSide = 1; punchKind = 0; combo = 0; comboT = 0; charge = 0; holdT = 0; struck = false; chargeUsed = 0;
   private lungeT = 0; private lunge: Hero | null = null;
@@ -472,7 +520,11 @@ export class Hero {
       // rajada de socos: segurar é socar sem parar
       if (I.punch && (this.punchT < 0 || this.punchT > 0.55)) this.startPunch(this.combo >= 5 ? 1 : 0);
     } else {
-      if (pressed && (this.punchT < 0 || this.punchT > 0.6)) { this.startPunch(this.combo >= 2 ? 1 : 0); this.holdT = 0; }
+      if (pressed) { this.punchQ = Math.min(2, this.punchQ + 1); this.punchBuf = 0.6; }
+      this.punchBuf -= dt;
+      if (this.punchBuf <= 0) this.punchQ = 0;
+      // encadeia: o próximo soco sai já na volta do anterior
+      if (this.punchQ > 0 && (this.punchT < 0 || this.punchT > 0.45)) { this.punchQ--; this.punchBuf = 0.6; this.startPunch(this.comboT > 0 && this.combo >= 2 ? 1 : 0); this.holdT = I.punch ? this.holdT : 0; }
       if (I.punch) {
         this.holdT += dt;
         if (this.holdT > 0.3 && this.punchT < 0) this.charge = Math.min(1, this.charge + dt / 1.1);
@@ -501,6 +553,11 @@ export class Hero {
       }
     }
     this.punchT += dt / dur;
+    // rastro do punho no golpe
+    const fist = this.pose.fist[this.punchSide];
+    if (this.punchT > 0.12 && this.punchT < 0.42 && this.fistPrev.lengthSq() > 0 && this.fistPrev.distanceToSquared(fist) > 0.01)
+      this.a.streak(this.fistPrev, fist, this.punchKind ? this.def.glow : 0xfff4e0, (0.12 + this.punchKind * 0.08) * Math.max(1, this.sc));
+    this.fistPrev.copy(fist);
     if (!this.struck && this.punchT >= 0.3) { this.struck = true; this.strike(); }
     if (this.punchT >= 1) this.punchT = -1;
   }
@@ -509,11 +566,14 @@ export class Hero {
 
   private startPunch(kind: number) {
     this.punchKind = kind;
+    this.punches.push(kind); if (this.punches.length > 20) this.punches.shift();
     this.punchT = 0; this.struck = false; this.lungeT = 0;
     this.punchSide = kind === 2 ? 1 : 1 - this.punchSide;
     this.combo = this.comboT > 0 ? this.combo + 1 : 1;
     if (kind >= 1) this.combo = 0;
-    this.comboT = 0.7;
+    this.comboT = 0.95;
+    this.fistPrev.set(0, 0, 0);
+    if (kind >= 1) this.g.sfx.whoosh();
     // alvo para a investida: o inimigo mais perto dentro do cone da mira
     const ad = this.aimDir(_b, this.chest).clone(), c = this.chest.clone();
     let best: Hero | null = null, bs = 1e9;
@@ -551,13 +611,18 @@ export class Hero {
     const pow = [1, 1.9, 2.4 + 3 * ch][kind] * this.might;
     if (hit) {
       const dir = hp.clone().sub(c).normalize().multiplyScalar(0.5).addScaledVector(ad, 0.5);
-      if (kind === 1) dir.y += 0.9;
+      // no ar mirando para baixo, o gancho vira martelada: crava o outro no chão
+      const hammer = kind === 1 && !this.grounded && this.pitch < -0.35;
+      if (kind === 1) dir.y += hammer ? -2.2 : 0.9;
       if (kind === 2) dir.y += 0.18;
       dir.normalize();
       const dmg = [7, 13, 22 + 38 * ch][kind] * this.might;
       const kb = Math.min(160, [8, 36, 50 + 85 * ch][kind] * this.might / Math.sqrt(hit.mass));
       this.a.hit(hit, this, dmg, dir, kb, kind, hp, 'soco');
-      this.a.hitStop([0.035, 0.07, 0.13][kind]);
+      this.a.hitStop([0.05, 0.09, 0.14][kind]);
+      // faíscas e tremida no impacto
+      g.fx.sparks(hp.x, hp.y, hp.z, 6 + kind * 8, -ad.x, -ad.y, -ad.z, 14 + kind * 8, 1);
+      this.a.shake(0.06 + kind * 0.1, hp.x, hp.y, hp.z);
       this.a.ring(hp.x, hp.y, hp.z, (1.4 + kind * 1.6) * Math.sqrt(sc), kind === 2 ? 0xfff2d0 : 0xffffff, 0.22 + kind * 0.08);
       const dd = this.a.dist(hp.x, hp.y, hp.z);
       g.sfx.thud(Math.min(1.4, 0.5 + pow * 0.25), dd);
