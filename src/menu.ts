@@ -12,6 +12,7 @@ import { BINDS, keyOf, keyName, setBind, resetBinds, captureNext } from './input
 import { HEROES, heroById } from './titan/heroes';
 import { DEFAULT_DUEL, DIFF_T, type DuelCfg } from './titan/duel';
 import type { OnlineUI } from './titan/lobby';
+import { CHAPTERS, STORY_KEY } from './titan/story';
 import { BTN, btnName, pads } from './pad';
 
 export interface FpsSave { prefs: Prefs; look: Look; loadout: Loadout; cfg: MatchCfg }
@@ -135,6 +136,8 @@ export class Menu {
   touch = false;
   onCombat: (() => void) | null = null;
   onTitan: (() => void) | null = null;
+  /** modo história: começa o capítulo i */
+  onStory: ((i: number) => void) | null = null;
   online: OnlineUI | null = null;
   onlineC: OnlineUI | null = null;
   private get onl() { return this.panel === 'onlinec' ? this.onlineC : this.online; }
@@ -231,6 +234,7 @@ export class Menu {
   private back() {
     this.onSound?.('back');
     if (this.panel === 'online' || this.panel === 'onlinec') { const o = this.onl; if (o?.state === 'room') o.leave(); else this.go(this.panel === 'online' ? 'titan' : 'combat'); return; }
+    if (this.panel === 'story') { this.go('titan'); return; }
     if (this.panel === 'video' || this.panel === 'keys') { captureNext(null); this.waitKey = ''; this.go('opts'); return; }
     // aberto direto da pausa (ex.: trocar armas no meio da partida): voltar fecha e retorna à pausa
     if (this.pauseMode && this.panel === this.pauseRoot) { this.close(); this.onBack?.(); return; }
@@ -316,6 +320,7 @@ export class Menu {
     if (p === 'main') html = this.mainHtml();
     else if (p === 'combat') html = this.combatHtml();
     else if (p === 'titan') html = this.titanHtml();
+    else if (p === 'story') html = this.storyHtml();
     else if (p === 'destroy') html = this.destroyHtml();
     else if (p === 'arsenal') html = this.arsenalHtml();
     else if (p === 'locker') html = this.lockerHtml();
@@ -351,6 +356,7 @@ export class Menu {
       this.onSound?.('ok');
       if (g === 'play-combat') { this.persist(); this.onCombat?.(); }
       else if (g === 'play-titan') { this.persist(); this.onTitan?.(); }
+      else if (g.startsWith('chap:')) this.onStory?.(+g.slice(5));
       else if (g === 'keys-reset') { resetBinds(); this.render(); }
       else if (g.startsWith('map:')) this.onSandbox?.(g.slice(4));
       else { if (p === 'main') this.lastMain = g; this.go(g); }
@@ -439,7 +445,21 @@ export class Menu {
       : free ? '<p class="mnote">Sem adversários e sem vidas contadas. Troque de herói a qualquer hora (Tab ou o botão de voltar do controle).</p>' : '';
     return `${this.head('Titãs', free ? 'Destruição livre' : 'Nova luta', free ? 'Um herói, a cidade inteira e nada no caminho' : 'Contra bots ou com amigos')}${this.rowsHtml(rows)}${note}
       <button class="mb primary" data-go="play-titan">${free ? 'Destruir' : 'Lutar'}</button>
+      <button class="mb" data-go="story">Modo história</button>
       <button class="mb" data-go="online">Jogar online</button>
+      ${this.backBtn()}`;
+  }
+
+  // ---------- história ----------
+  private storyHtml() {
+    const done = store.get<number>(STORY_KEY) ?? 0;
+    const btns = CHAPTERS.map((c, i) => {
+      const open = i <= done;
+      const tag = i < done ? '<span class="tag">concluído</span>' : open ? '' : '<span class="tag">trancado</span>';
+      return `<button class="mb${i === Math.min(done, CHAPTERS.length - 1) ? ' primary' : ''}" data-go="chap:${i}"${open ? '' : ' disabled'}><em>${i + 1}</em>${esc(c.title)}${tag}</button>`;
+    }).join('');
+    return `${this.head('Titãs', 'Modo história', 'O Kolapso está virando os heróis contra a cidade')}<div class="chaps">${btns}</div>
+      <p class="mnote">Cinco lutas curtas com conversa antes e depois. Cada capítulo ensina um golpe novo.</p>
       ${this.backBtn()}`;
   }
 

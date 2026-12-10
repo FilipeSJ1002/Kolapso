@@ -12,7 +12,8 @@ import { P_NOSETTLE } from './debris';
 import { store } from './store';
 import type { Goal } from './challenge';
 import { Match } from './fps/match';
-import { Duel } from './titan/duel';
+import { Duel, DEFAULT_DUEL } from './titan/duel';
+import { CHAPTERS, STORY_KEY } from './titan/story';
 import { OnlineUI } from './titan/lobby';
 import { NetLink, type HostCfg } from './titan/net';
 import { FpsLink } from './fps/net';
@@ -737,7 +738,7 @@ function startCombat(withPlayer: boolean) {
 // ---------- Titãs ----------
 let duel: Duel | null = null;
 function endDuel() { if (!duel) return; const net = !!duel.net; duel.dispose(); duel = null; (window as any).__g.duel = null; if (net) online.matchOver(); }
-function startDuel() {
+function startDuel(over?: Partial<DuelCfg>) {
   wheelClose(false);
   fade(560);
   killMatch();
@@ -746,9 +747,9 @@ function startDuel() {
   title = false; started = false; ctl.enabled = false;
   $('hud').hidden = true;
   const t = menu.titan;
-  duel = new Duel(game, ctl, { ...t, p2: t.split ? t.hero2 : undefined });
+  duel = new Duel(game, ctl, over ? { ...DEFAULT_DUEL, ...over } : { ...t, p2: t.split ? t.hero2 : undefined });
   duel.onLeave = () => toMenu();
-  duel.onAgain = () => { $('cpause').hidden = true; startDuel(); lockCombat(); };
+  duel.onAgain = () => { $('cpause').hidden = true; if (over?.story != null) void playChapter(over.story); else { startDuel(); lockCombat(); } };
   duel.onHero = (i, id) => { if (i === 0) menu.titan.hero = id; else menu.titan.hero2 = id; menu.persist(); };
   setDuelKeys();
   (window as any).__g.duel = duel;
@@ -791,6 +792,23 @@ async function goTitanNet(link: NetLink, hc: HostCfg) {
   duel.update(1 / 60); duel.pause(true); showCPause(true);
 }
 (window as any).__g.online = online;
+
+/** Modo história: sempre numa cidade nova, com a conversa antes e depois. */
+async function playChapter(i: number) {
+  const ch = CHAPTERS[i];
+  if (!ch) { toMenu(); return; }
+  $('cpause').hidden = true;
+  endDuel();
+  if (!(await loadMap(ch.cfg.map))) return;
+  menu.close();
+  startDuel({ ...ch.cfg, story: i, split: false, p2: undefined });
+  duel!.onWin = (n) => { if ((store.get<number>(STORY_KEY) ?? 0) < n + 1) store.set(STORY_KEY, n + 1); };
+  duel!.onNext = () => { void playChapter(i + 1); };
+  game.sfx.start();
+  duel!.update(1 / 60); duel!.pause(true); showCPause(true);
+}
+(window as any).__g.playChapter = playChapter;
+menu.onStory = (i) => { void playChapter(i); };
 
 async function goTitan() {
   if (menu.titan.split && !pads.list.length) { toast('Tela dividida: ligue um controle e aperte um botão nele'); return; }

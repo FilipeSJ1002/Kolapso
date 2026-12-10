@@ -509,3 +509,17 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 .oplayers li.me { border-left-color: var(--ember); }
 .oplayers b { font: 600 17px/1.1 var(--display); letter-spacing: .06em; text-transform: uppercase; }
 .oplayers span { color: var(--faint); font-size: 13px; }
+/* conversa do modo história */
+#titan .tdlg { position: absolute; left: 50%; bottom: calc(11vh + 18px); transform: translateX(-50%); width: min(760px, 92vw); padding: 16px 22px 12px; background: linear-gradient(180deg, rgba(10, 11, 15, .82), rgba(10, 11, 15, .92)); border: 1px solid rgba(255, 255, 255, .12); border-left: 3px solid rgba(255, 255, 255, .5); border-radius: 6px; pointer-events: none; z-index: 5; animation: tdlgIn .25s ease-out; }
+#titan .tdlg[hidden] { display: none; }
+#titan .tdlg b { display: block; font: 800 15px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+#titan .tdlg p { margin: 0; min-height: 2.8em; font: 500 19px/1.45 system-ui, sans-serif; color: #f2eee6; }
+#titan .tdlg p.narr { font-style: italic; color: #cfc8b8; }
+#titan .tdlg small { display: block; margin-top: 8px; text-align: right; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; opacity: .5; }
+#titan.talking .tbars, #titan.talking .tabil, #titan.talking .thint, #titan.talking .tmark { opacity: 0; }
+@keyframes tdlgIn { from { opacity: 0; transform: translate(-50%, 10px); } }
+/* lista de capítulos */
+.chaps { display: grid; gap: 2px; }
+.chaps .mb { font-size: 21px; padding-top: 9px; padding-bottom: 9px; white-space: nowrap; }
+.chaps .mb em { font-style: normal; opacity: .5; min-width: 1em; }
+.chaps .mb .tag { margin-left: auto; }
