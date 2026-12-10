@@ -308,8 +308,8 @@ export class BossKit {
   /** Onda de choque em volta dele: arranca o que está perto e joga longe quem estiver. */
   wave(k = 1) {
     const h = this.h, g = h.g, c = h.chest.clone(), sc = h.sc;
-    const R = (24 + 6 * sc) * k;
-    const res = carve(g, c.x, c.y - 2, c.z, (3 + sc) * k, { speed: 30, noise: 0.5, pChance: 0.5, maxP: 600, dust: 14, filter: (m) => KIND[m] !== K_BEDROCK });
+    const R = (26 + 3.5 * sc) * k;
+    const res = carve(g, c.x, c.y - 2, c.z, (3 + sc * 0.7) * k, { speed: 30, noise: 0.5, pChance: 0.5, maxP: 600, dust: 14, filter: (m) => KIND[m] !== K_BEDROCK });
     g.stats.destroyed += res.count;
     for (const e of h.enemies()) {
       const d = e.pos.distanceTo(c);
