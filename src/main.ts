@@ -837,6 +837,7 @@ function showCPause(ready: boolean) {
     $('cresume').textContent = ready ? 'Começar' : 'Continuar';
     $('cresume').classList.toggle('primary', ready);
     $('chelp').hidden = true;
+    $('carms').hidden = true;
     $('cpFoot').textContent = `${t.mode === 'free' ? 'Sem limite de vidas' : `${t.lives} ${t.lives === 1 ? 'vida' : 'vidas'}`} · ${game.stats.destroyed.toLocaleString('pt-BR')} pedaços no chão`;
     $('cpause').hidden = false;
     $('cresume').focus({ preventScroll: true });
@@ -857,6 +858,7 @@ function showCPause(ready: boolean) {
   $('cresume').textContent = ready ? 'Começar' : 'Continuar';
   $('cresume').classList.toggle('primary', ready);
   $('chelp').hidden = ready;
+  $('carms').hidden = ready || !match?.p;
   if (c && !ready) {
     const left = Math.max(0, cfg.time - c.time);
     $('cpFoot').textContent = `${cfg.mode === 'tdm' ? `Placar ${c.score[0]} × ${c.score[1]} · ` : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
@@ -878,6 +880,17 @@ function showPause(ready: boolean) {
 }
 $('cresume').addEventListener('click', (e) => { e.stopPropagation(); game.sfx.ui('ok'); $('cpause').hidden = true; lockCombat(); });
 $('chelp').addEventListener('click', (e) => { e.stopPropagation(); game.sfx.ui('ok'); $('cpause').hidden = true; pauseFrom = 'combat'; menu.open('controls', true); });
+$('carms').addEventListener('click', (e) => { e.stopPropagation(); game.sfx.ui('ok'); $('cpause').hidden = true; pauseFrom = 'combat'; armsBefore = JSON.stringify(menu.save.loadout); menu.open('arsenal', true); });
+let armsBefore = '';
+/** Volta do Arsenal no meio da partida: arma nova já (se acabou de nascer ou está morto) ou na próxima vida. */
+function applyArms() {
+  const p = match?.p, lo = menu.save.loadout;
+  if (!p || !armsBefore || JSON.stringify(lo) === armsBefore) { armsBefore = ''; return; }
+  armsBefore = '';
+  const s = p.s;
+  if (!s.alive || performance.now() - s.bornAt < 8000) { if (s.alive) s.equip({ ...lo }); else s.pending = { ...lo }; toast(s.alive ? 'Armas trocadas' : 'Armas novas quando você voltar'); }
+  else { s.pending = { ...lo }; toast('Armas novas na próxima vez que você nascer'); }
+}
 $('copts').addEventListener('click', (e) => { e.stopPropagation(); game.sfx.ui('ok'); $('cpause').hidden = true; pauseFrom = duel ? 'titan' : 'combat'; menu.open('opts', true); });
 $('cleave').addEventListener('click', (e) => { e.stopPropagation(); game.sfx.ui('back'); toMenu(); });
 // navegação por setas e sons nos menus de pausa (o menu principal cuida dos dele)
@@ -915,7 +928,7 @@ menu.onSandbox = (id) => { void goSandbox(id); };
 menu.onOpts = applyOpts;
 menu.onBack = () => {
   if (pauseFrom === 'titan' && duel) showCPause(false);
-  else if (pauseFrom === 'combat' && match?.playing) showCPause(false);
+  else if (pauseFrom === 'combat' && match?.playing) { applyArms(); showCPause(false); }
   else if (pauseFrom === 'sandbox' && started) showPause(false);
   pauseFrom = null;
 };

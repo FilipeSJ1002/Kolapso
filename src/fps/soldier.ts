@@ -75,6 +75,10 @@ export class Soldier {
   /** ruído recente (bots ouvem) */
   noise = 0;
   spawnT = 0;
+  /** armas escolhidas no meio da partida: entram quando nascer de novo */
+  pending: Loadout | null = null;
+  /** quando nasceu (ms), para trocar de armas logo no começo da vida */
+  bornAt = 0;
   isPlayer = false;
   shots = 0;
   /** online: soldado de outro jogador (marionete), id na sala, quem o derrubou em cada queda, granadas jogadas */
@@ -138,6 +142,8 @@ export class Soldier {
     this.yaw = yaw; this.pitch = 0;
     this.alive = true; this.deadT = 0; this.rag = null;
     this.body.revive();
+    if (this.pending) { this.equip(this.pending); this.pending = null; }
+    this.bornAt = performance.now();
     for (const a of this.arms) { a.ammo = a.def.mag; a.reserve = a.def.reserve; a.m3p.setAmmo(a.ammo); }
     this.cur = 0; this.showGun();
     this.grenades = 2;

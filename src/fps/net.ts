@@ -104,7 +104,17 @@ export class FpsLink {
       if (mm && mm.r === this.hc.r && mm.l && typeof mm.l === 'object') {
         for (const id of Object.keys(mm.l).slice(0, 12)) {
           const a = mm.l[id];
-          if (!id.startsWith(p.peer) || !Array.isArray(a) || this.metas.has(id)) continue;
+          if (!id.startsWith(p.peer) || !Array.isArray(a)) continue;
+          const old = this.metas.get(id);
+          if (old) {
+            // trocou de armas no meio da partida
+            const o2 = 2 + LOOK_K.length, lo = { primary: gunById(String(a[o2])).id, secondary: gunById(String(a[o2 + 1])).id, color: n(a, o2 + 2) | 0 };
+            if (lo.primary !== old.lo.primary || lo.secondary !== old.lo.secondary || lo.color !== old.lo.color) {
+              old.lo = lo;
+              this.hooks.soldiers().find((s) => s.netId === id)?.equip(lo);
+            }
+            continue;
+          }
           const look = {} as Look;
           LOOK_K.forEach((k, i) => { (look as any)[k] = n(a, 2 + i); });
           const o = 2 + LOOK_K.length;

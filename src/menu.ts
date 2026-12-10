@@ -144,6 +144,7 @@ export class Menu {
   onOpts: (() => void) | null = null;
   /** "Voltar" quando o menu foi aberto pela pausa */
   onBack: (() => void) | null = null;
+  private pauseRoot = '';
   /** sons da interface: mover o foco, confirmar, voltar */
   onSound: ((k: 'move' | 'ok' | 'back') => void) | null = null;
   today: () => string = () => '';
@@ -187,6 +188,7 @@ export class Menu {
 
   open(panel = 'main', pause = false) {
     this.pauseMode = pause;
+    this.pauseRoot = pause ? panel : '';
     this.root.hidden = false;
     this.root.classList.toggle('paused', pause);
     this.go(panel);
@@ -230,6 +232,8 @@ export class Menu {
     this.onSound?.('back');
     if (this.panel === 'online' || this.panel === 'onlinec') { const o = this.onl; if (o?.state === 'room') o.leave(); else this.go(this.panel === 'online' ? 'titan' : 'combat'); return; }
     if (this.panel === 'video' || this.panel === 'keys') { captureNext(null); this.waitKey = ''; this.go('opts'); return; }
+    // aberto direto da pausa (ex.: trocar armas no meio da partida): voltar fecha e retorna à pausa
+    if (this.pauseMode && this.panel === this.pauseRoot) { this.close(); this.onBack?.(); return; }
     if (this.pauseMode && this.panel !== 'locker' && this.panel !== 'arsenal' && this.panel !== 'combat' && this.panel !== 'destroy' && this.panel !== 'titan') { this.close(); this.onBack?.(); return; }
     if (this.panel !== 'main') this.go('main');
   }
