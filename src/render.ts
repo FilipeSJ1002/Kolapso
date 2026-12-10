@@ -25,6 +25,8 @@ export const U = {
   uDetail: { value: 0 },
   /** 0..1: faróis e lanternas dos carros acesos (à noite, fora do combate) */
   uCarLights: { value: 0 },
+  /** 0..1: superfícies molhadas pela chuva (mais escuras e espelhadas, poças no chão) */
+  uWet: { value: 0 },
 };
 
 /** Terremoto: (x, z) do epicentro, tempo desde o começo, amplitude em voxels (0 = parado) ·
@@ -105,7 +107,7 @@ float cloudShadow(vec3 wp){
 `;
 
 const DETAIL_GLSL = /* glsl */`
-uniform float uDetail; varying vec2 vMI; varying vec3 vObj; varying vec3 vON;
+uniform float uDetail; uniform float uWet; varying vec2 vMI; varying vec3 vObj; varying vec3 vON;
 float dh(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 `;
 const DETAIL_COLOR = /* glsl */`diffuseColor.rgb *= vCol;
@@ -204,6 +206,13 @@ const DETAIL_COLOR = /* glsl */`diffuseColor.rgb *= vCol;
           dN += (U * (bpu - bmu) + V * (bpv - bmv)) * 0.9 * bevK;
           float bev = max(max(bpu, bmu), max(bpv, bmv)) * bevK;
           diffuseColor.rgb *= 1.0 + bev * (0.06 + (g16 - 0.5) * 0.1);
+        }
+        if (uWet > 0.0) {
+          float wup = smoothstep(0.5, 0.9, vON.y);
+          float pud = smoothstep(0.45, 0.62, fNoise(vWP.xz * 0.11 + 7.0)) * wup;
+          float wetK = uWet * (0.4 + 0.35 * wup + 0.25 * pud);
+          diffuseColor.rgb *= 1.0 - 0.32 * wetK;
+          dRough -= wetK * 0.75 + pud * uWet * 0.3;
         }`;
 
 export function makeVoxelMaterial(glass: boolean) {
@@ -218,7 +227,7 @@ export function makeVoxelMaterial(glass: boolean) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLamp = U.uLamp; sh.uniforms.uTime = U.uTime; sh.uniforms.uCloud = U.uCloud;
     sh.uniforms.uSunDir = U.uSunDir; sh.uniforms.uWind = U.uWind;
-    sh.uniforms.uDetail = U.uDetail;
+    sh.uniforms.uDetail = U.uDetail; sh.uniforms.uWet = U.uWet;
     Object.assign(sh.uniforms, QUAKE_U);
     sh.vertexShader = 'attribute vec4 col4; attribute float emi; attribute vec2 mi; varying vec3 vCol; varying float vAO; varying float vEmi; varying vec3 vWP; varying vec2 vMI; varying vec3 vObj; varying vec3 vON;\n' + QUAKE_GLSL +
       sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>

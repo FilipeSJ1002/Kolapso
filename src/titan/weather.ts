@@ -4,6 +4,7 @@ import type * as THREE from 'three';
 import type { Game } from '../game';
 import type { Lightning } from '../forces';
 import { Rain } from '../rain';
+import { U } from '../render';
 
 export const TOD_T = ['Do mapa', 'Manhã', 'Meio-dia', 'Pôr do sol', 'Noite', 'Sorteado'];
 export const WEATHER_T = ['Limpo', 'Chuva', 'Temporal', 'Sorteado'];
@@ -27,6 +28,7 @@ export class Weather {
       const k = w === 2 ? 0.55 : 0.72;
       g.render.setFog(f[0] * k, f[1] * k, v ? [v[0] * k, v[1] * k] : undefined);
       g.sfx.rain?.(w);
+      U.uWet.value = w === 2 ? 1 : 0.7;
     }
   }
   /** só a chuva caindo (durante as conversas o resto para) */
@@ -46,7 +48,7 @@ export class Weather {
   dispose() {
     this.rain?.dispose(); this.rain = null;
     if (this.kind > 0) {
-      this.g.sfx.rain?.(0);
+      this.g.sfx.rain?.(0); U.uWet.value = 0;
       this.sky.baseGloom = 0; this.g.render.gloom = 0;
       this.g.render.setFog(this.g.map.fog[0], this.g.map.fog[1], this.g.map.fogVol);
     }
