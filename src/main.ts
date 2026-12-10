@@ -634,11 +634,11 @@ function padTick(dt: number) {
     return;
   }
   if (!main || !pads.active) { if (padWas) { padReleaseAll(); padWas = false; } return; }
+  // na tela de título: A ou Start abre o menu
+  if (title && !match) { if (main.hit(BTN.A) || main.hit(BTN.START)) menu.open('main'); return; }
   if (main.hit(BTN.START)) { padPause(); return; }
   if (match?.playing && !match.c.over) { padCombatTick(main, dt); padWas = true; return; }
   if (started && !title && !match && glideT >= 1) { padSandbox(main, dt); padWas = true; return; }
-  // na tela de título: qualquer botão abre o menu
-  if (main.hit(BTN.A) || main.hit(BTN.START)) menu.open('main');
 }
 (window as any).__g.pads = pads;
 
