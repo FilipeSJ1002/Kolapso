@@ -28,6 +28,10 @@ export class Controls {
   lookFrozen = false;
   /** Combate sem trava do mouse (a página não deixou): o movimento do mouse gira a câmera assim mesmo. */
   freeLook = false;
+  /** Analógico esquerdo do controle (x: direita, y: para baixo; de -1 a 1). */
+  padMove = new THREE.Vector2();
+  /** Jogando no controle: mira no centro, sem precisar travar o mouse. */
+  padPlay = false;
 
   constructor(public canvas: HTMLCanvasElement, public camera: THREE.PerspectiveCamera, public world: World) {
     addEventListener('keydown', (e) => { if (!e.repeat) this.keys.add(e.code); });
@@ -77,7 +81,7 @@ export class Controls {
   aim(origin: THREE.Vector3, dir: THREE.Vector3) {
     origin.copy(this.camera.position);
     if (this.tapAim) { dir.set(this.tapAim.x, this.tapAim.y, 0.5).unproject(this.camera).sub(origin).normalize(); return; }
-    if (this.locked || this.touch) { this.forward(dir); return; }
+    if (this.locked || this.touch || this.padPlay) { this.forward(dir); return; }
     dir.set(this.mouse.x, this.mouse.y, 0.5).unproject(this.camera).sub(origin).normalize();
   }
 
@@ -108,11 +112,12 @@ export class Controls {
     let speed = k.has('ShiftLeft') || k.has('ShiftRight') ? 75 : 26;
     if (want.lengthSq() > 0) want.normalize().multiplyScalar(speed);
     // joystick: inclinação controla a velocidade (empurrar até a borda corre)
-    const sl = this.stick.length();
+    const st = this.stick.lengthSq() >= this.padMove.lengthSq() ? this.stick : this.padMove;
+    const sl = st.length();
     if (this.enabled && sl > 0.08) {
-      speed = sl > 0.95 ? 60 : 26 * Math.min(1, sl / 0.8);
+      speed = k.has('ShiftLeft') ? 75 : sl > 0.95 ? 60 : 26 * Math.min(1, sl / 0.8);
       const fh = new THREE.Vector3(f.x, f.y, f.z);
-      want.addScaledVector(fh, -this.stick.y * speed / Math.max(1, sl)).addScaledVector(right, this.stick.x * speed / Math.max(1, sl));
+      want.addScaledVector(fh, -st.y * speed / Math.max(1, sl)).addScaledVector(right, st.x * speed / Math.max(1, sl));
     }
     this.vel.lerp(want, 1 - Math.exp(-dt * 9));
     // colisão simples com os voxels, eixo por eixo

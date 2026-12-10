@@ -25,7 +25,8 @@ import { Menu } from './menu';
 import { Preview } from './fps/preview';
 import { ico, brand, fade } from './ui';
 import { Wheel } from './wheel';
-import { keysHtml, COMBAT_KEYS, KEYS_TITAN } from './menu';
+import { keysHtml, COMBAT_KEYS, KEYS_TITAN, padKeysTitan, padKeysCombat } from './menu';
+import { pads, BTN, btnName, type Pad } from './pad';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -235,6 +236,8 @@ async function play() {
   started = true;
   ctl.enabled = true;
   if (touchMode) { cursorMode = false; $('cross').classList.remove('free'); return; }
+  if (pads.active) { cursorMode = false; ctl.padPlay = true; $('cross').classList.remove('free'); return; }
+  ctl.padPlay = false;
   const ok = await ctl.lock();
   cursorMode = !ok;
   $('cross').classList.toggle('free', cursorMode);
@@ -452,6 +455,193 @@ holdBtn('tDown', () => ctl.keys.add('KeyC'), () => ctl.keys.delete('KeyC'));
 $('szMinus').addEventListener('click', (e) => { e.stopPropagation(); tools.resize(-1); });
 $('szPlus').addEventListener('click', (e) => { e.stopPropagation(); tools.resize(1); });
 
+// ---------- controle (gamepad) ----------
+// O controle faz o papel do teclado e do mouse: as mesmas ações, com analógico de verdade para andar e olhar.
+pads.onConnect = (_p, on) => { toast(on ? 'Controle conectado' : 'Controle desconectado'); if (!on && duel?.split && !duel.paused && !duel.over) padPause(); menu.padChanged(); };
+/** teclas que o controle está segurando em cada conjunto de teclas (para soltar só as dele) */
+const padHeldKeys = new Map<Set<string>, Set<string>>();
+function padHold(keys: Set<string>, code: string, on: boolean) {
+  let mine = padHeldKeys.get(keys);
+  if (!mine) { mine = new Set(); padHeldKeys.set(keys, mine); }
+  if (on) { if (!keys.has(code)) { keys.add(code); mine.add(code); } }
+  else if (mine.has(code)) { keys.delete(code); mine.delete(code); }
+}
+/** botões do mouse que o controle está segurando, por jogador */
+const padMouse: [boolean, boolean][] = [[false, false], [false, false]];
+function padReleaseAll() {
+  for (const [keys, mine] of padHeldKeys) { for (const c of mine) keys.delete(c); mine.clear(); }
+  for (let i = 0; i < 2; i++) {
+    if (padMouse[i][0]) { if (duel) duel.mouseUp(0, i); else if (match) match.mouseUp(0); else tools.up(0); }
+    if (padMouse[i][1]) { if (duel) duel.mouseUp(2, i); else if (match) match.mouseUp(2); else tools.up(2); }
+    padMouse[i] = [false, false];
+  }
+  ctl.padMove.set(0, 0);
+  if (duel) for (const L of duel.locals) L.move.set(0, 0);
+  padFast = false;
+}
+function padMouseSet(i: number, b: 0 | 2, on: boolean) {
+  const k = b ? 1 : 0;
+  if (padMouse[i][k] === on) return;
+  padMouse[i][k] = on;
+  if (duel) { if (on) duel.mouseDown(b, i); else duel.mouseUp(b, i); }
+  else if (match?.playing) { if (on) match.mouseDown(b); else match.mouseUp(b); }
+  else if (on) tools.down(b); else tools.up(b);
+}
+/** analógico direito: gira a câmera (curva suave: inclinar pouco gira devagar) */
+function padLook(look: { yaw: number; pitch: number }, p: Pad, dt: number, k = 1) {
+  if (!p.rx && !p.ry) return;
+  const c = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 1.7);
+  const s = (menu.opts.padSens ?? 1) * k;
+  look.yaw -= c(p.rx) * 3.1 * s * dt;
+  look.pitch -= c(p.ry) * 2.2 * s * dt * (menu.opts.padInvert ? -1 : 1);
+  look.pitch = Math.max(-1.5, Math.min(1.5, look.pitch));
+  ctl.lastLook = performance.now();
+}
+/** a tela por cima de tudo agora (menu, pausa, fim de partida) */
+function padRoot(): HTMLElement | null {
+  if (menu.isOpen) return menu.root;
+  for (const id of ['pause', 'cpause']) if (!$(id).hidden) return $(id);
+  return document.querySelector<HTMLElement>('#titan .tend:not([hidden]), #fps .endm:not([hidden])');
+}
+const visibleBtns = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled])')).filter((b) => b.offsetParent !== null);
+function sendKey(code: string, root: HTMLElement) {
+  const a = document.activeElement as HTMLElement | null;
+  const t = a && root.contains(a) ? a : root;
+  for (const type of ['keydown', 'keyup']) t.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
+}
+let navDir = '', navT = 0, padFast = false;
+function padMenu(p: Pad, root: HTMLElement, dt: number) {
+  const dir = p.down(BTN.UP) || p.ly < -0.55 ? 'ArrowUp' : p.down(BTN.DOWN) || p.ly > 0.55 ? 'ArrowDown'
+    : p.down(BTN.LEFT) || p.lx < -0.55 ? 'ArrowLeft' : p.down(BTN.RIGHT) || p.lx > 0.55 ? 'ArrowRight' : '';
+  let step = false;
+  if (dir !== navDir) { navDir = dir; navT = 0.36; step = !!dir; }
+  else if (dir) { navT -= dt; if (navT <= 0) { navT = 0.1; step = true; } }
+  const bs = visibleBtns(root);
+  const a = document.activeElement as HTMLElement | null;
+  const inside = !!a && root.contains(a) && a !== root;
+  if (step) {
+    if (!inside) bs[0]?.focus({ preventScroll: false });
+    else if (root === menu.root || root.id === 'pause' || root.id === 'cpause') sendKey(dir, root);
+    else {
+      // telas de fim: anda entre os botões
+      const k = bs.indexOf(a!), d = dir === 'ArrowDown' || dir === 'ArrowRight' ? 1 : -1;
+      bs[(k + d + bs.length) % bs.length]?.focus();
+    }
+  }
+  if (p.hit(BTN.A)) { if (inside && a!.matches('button, [data-row]')) a!.click(); else bs[0]?.focus(); }
+  if (p.hit(BTN.B) || p.hit(BTN.START)) {
+    if (root === menu.root) { if (p.hit(BTN.B)) sendKey('Escape', root); }
+    else if (root.id === 'pause') $('resume').click();
+    else if (root.id === 'cpause') $('cresume').click();
+  }
+  // vitrine do menu: o analógico direito gira a arma ou o herói
+  if (p.rx && preview.on) preview.spin += p.rx * dt * 2.4;
+}
+/** Start: pausa o que estiver rodando. */
+function padPause() {
+  padReleaseAll();
+  if (duel) { ctl.freeLook = false; duel.pause(true); ctl.unlock(); if (!duel.over) showCPause(false); }
+  else if (match?.playing) { ctl.freeLook = false; match.pause(true); ctl.unlock(); if (!match.c.over) showCPause(false); }
+  else if (started) { tools.release(); ctl.unlock(); showPause(false); }
+}
+/** Qual controle comanda o jogador i (na tela dividida com um controle só, o 1 fica no teclado). */
+function padOf(i: number): Pad | null {
+  const L = pads.list;
+  if (duel?.split) return L.length >= 2 ? L[i] ?? null : i === 1 ? L[0] ?? null : null;
+  return i === 0 ? pads.main : null;
+}
+function padTitan(i: number, p: Pad, dt: number) {
+  const d = duel!, L = d.locals[i];
+  if (!L) return;
+  L.move.set(p.lx, p.ly);
+  padLook(L.look, p, dt);
+  padHold(L.keys, 'Space', p.down(BTN.A)); if (p.hit(BTN.A)) d.keyDown('Space', i);
+  padHold(L.keys, 'KeyC', p.down(BTN.B));
+  padHold(L.keys, 'ShiftLeft', p.down(BTN.RB) || p.down(BTN.LS));
+  if (p.hit(BTN.RB) || p.hit(BTN.LS)) d.keyDown('ShiftLeft', i);
+  padMouseSet(i, 0, p.down(BTN.X) || p.down(BTN.RT));
+  padMouseSet(i, 2, p.down(BTN.LT));
+  if (p.hit(BTN.Y)) d.keyDown('KeyQ', i);
+  if (p.hit(BTN.LB)) d.keyDown('KeyF', i);
+  if (p.hit(BTN.BACK)) d.keyDown('Tab', i);
+}
+const fakeKey = (code: string) => ({ code, preventDefault() { /* nada */ } }) as unknown as KeyboardEvent;
+function padCombatTick(p: Pad, dt: number) {
+  const m = match!;
+  // correr: aperta L3 e continua correndo até soltar o analógico
+  if (p.hit(BTN.LS)) padFast = !padFast;
+  if (Math.hypot(p.lx, p.ly) < 0.2) padFast = false;
+  ctl.padMove.set(p.lx, p.ly);
+  padLook(ctl, p, dt, p.down(BTN.LT) ? 0.45 : 1);
+  padHold(ctl.keys, 'ShiftLeft', padFast);
+  padHold(ctl.keys, 'Space', p.down(BTN.A));
+  if (p.hit(BTN.A)) { m.keyDown(fakeKey('Space')); if (m.p && m.p.deadT > 1.4) { m.mouseDown(0); m.mouseUp(0); } }
+  padHold(ctl.keys, 'KeyX', p.down(BTN.LB));
+  padHold(ctl.keys, 'KeyI', p.down(BTN.RS));
+  padHold(ctl.keys, 'KeyQ', p.down(BTN.LEFT));
+  padHold(ctl.keys, 'KeyE', p.down(BTN.RIGHT));
+  padMouseSet(0, 0, p.down(BTN.RT));
+  padMouseSet(0, 2, p.down(BTN.LT));
+  const edge: [number, string][] = [[BTN.B, 'KeyC'], [BTN.X, 'KeyR'], [BTN.RB, 'KeyG'], [BTN.UP, 'KeyF'], [BTN.DOWN, 'KeyN']];
+  for (const [b, c] of edge) if (p.hit(b)) m.keyDown(fakeKey(c));
+  if (p.hit(BTN.Y)) m.wheel(1);
+  if (p.hit(BTN.BACK)) m.keyDown(fakeKey('Tab'));
+  if (p.up(BTN.BACK)) m.keyUp(fakeKey('Tab'));
+}
+function padSandbox(p: Pad, dt: number) {
+  if (p.hit(BTN.LS)) padFast = !padFast;
+  if (Math.hypot(p.lx, p.ly) < 0.1) padFast = false;
+  ctl.padMove.set(p.lx, p.ly);
+  padLook(ctl, p, dt);
+  padHold(ctl.keys, 'Space', p.down(BTN.A));
+  padHold(ctl.keys, 'KeyC', p.down(BTN.B));
+  padHold(ctl.keys, 'ShiftLeft', padFast);
+  padMouseSet(0, 0, p.down(BTN.RT));
+  padMouseSet(0, 2, p.down(BTN.LT));
+  if (p.hit(BTN.RB)) tools.select(tools.cur + 1);
+  if (p.hit(BTN.LB)) tools.select(tools.cur - 1);
+  if (p.hit(BTN.UP)) tools.resize(1);
+  if (p.hit(BTN.DOWN)) tools.resize(-1);
+  if (p.hit(BTN.X)) setTod((game.render.tod + 1) % 4, true);
+  if (p.hit(BTN.Y)) setSlow(!game.slowmo);
+  if (p.hit(BTN.LEFT)) askRewind(`Aperte ${btnName(BTN.LEFT)}`);
+  if (p.hit(BTN.RIGHT)) { document.body.classList.toggle('photo'); if (document.body.classList.contains('photo')) toast(`Modo foto · ${btnName(BTN.RIGHT)} volta`); }
+  if (p.hit(BTN.BACK)) sandboxPanel('controls');
+}
+let padWas = false, padAct = false;
+function padTick(dt: number) {
+  pads.poll();
+  if (pads.active !== padAct) { padAct = pads.active; menu.padChanged(); setDuelKeys(); }
+  if (!pads.list.length) { if (padWas) { padReleaseAll(); padWas = false; } return; }
+  const root = padRoot();
+  const main = pads.main;
+  if (root) {
+    if (padWas) { padReleaseAll(); padWas = false; }
+    if (main && (pads.active || root !== menu.root || main.lastUse > performance.now() - 400)) padMenu(main, root, dt);
+    return;
+  }
+  navDir = '';
+  if (duel && !duel.over) {
+    if (duel.paused) return;
+    let any = false;
+    for (let i = 0; i < duel.locals.length; i++) {
+      const p = padOf(i);
+      if (!p) continue;
+      if (p.hit(BTN.START)) { padPause(); return; }
+      padTitan(i, p, dt); any = true;
+    }
+    padWas = any;
+    return;
+  }
+  if (!main || !pads.active) { if (padWas) { padReleaseAll(); padWas = false; } return; }
+  if (main.hit(BTN.START)) { padPause(); return; }
+  if (match?.playing && !match.c.over) { padCombatTick(main, dt); padWas = true; return; }
+  if (started && !title && !match && glideT >= 1) { padSandbox(main, dt); padWas = true; return; }
+  // na tela de título: qualquer botão abre o menu
+  if (main.hit(BTN.A) || main.hit(BTN.START)) menu.open('main');
+}
+(window as any).__g.pads = pads;
+
 
 // ---------- rebobinar: o mapa se remonta, farelo por farelo ----------
 function askRewind(how: string) {
@@ -553,15 +743,28 @@ function startDuel() {
   tools.release(); tools.clear();
   title = false; started = false; ctl.enabled = false;
   $('hud').hidden = true;
-  duel = new Duel(game, ctl, { ...menu.titan });
+  const t = menu.titan;
+  duel = new Duel(game, ctl, { ...t, p2: t.split ? t.hero2 : undefined });
   duel.onLeave = () => toMenu();
   duel.onAgain = () => { $('cpause').hidden = true; startDuel(); lockCombat(); };
+  duel.onHero = (i, id) => { if (i === 0) menu.titan.hero = id; else menu.titan.hero2 = id; menu.persist(); };
+  setDuelKeys();
   (window as any).__g.duel = duel;
+}
+/** Nomes das teclas no HUD de cada jogador: teclado ou botões do controle dele. */
+function setDuelKeys() {
+  if (!duel) return;
+  duel.keyNames = (i) => {
+    const p = padOf(i);
+    if (p && (i > 0 || pads.active)) return { punch: `${btnName(BTN.X, p.ps)}/${btnName(BTN.RT, p.ps)}`, power: btnName(BTN.LT, p.ps), special: btnName(BTN.Y, p.ps), dash: btnName(BTN.RB, p.ps), fly: btnName(BTN.LB, p.ps), swap: btnName(BTN.BACK, p.ps) };
+    return { punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab' };
+  };
+  duel.buildAbil();
 }
 // ---------- Titãs online ----------
 const online = new OnlineUI({
   key: 't', max: 6, maxBots: 4,
-  rules: () => { const c = menu.titan; return { map: c.map, mode: c.mode, lives: c.lives, diff: c.diff, limit: 0, time: 0 }; },
+  rules: () => { const c = menu.titan; return { map: c.map, mode: c.mode === 'free' ? 'ffa' : c.mode, lives: c.lives, diff: c.diff, limit: 0, time: 0 }; },
   tag: () => menu.titan.hero, tagName: (id) => heroById(id).name, teamMode: (m) => m === 'teams',
 });
 menu.online = online;
@@ -588,6 +791,7 @@ async function goTitanNet(link: NetLink, hc: HostCfg) {
 (window as any).__g.online = online;
 
 async function goTitan() {
+  if (menu.titan.split && !pads.list.length) { toast('Tela dividida: ligue um controle e aperte um botão nele'); return; }
   const id = menu.titan.map;
   const here = game.map.id === id;
   if (!here && !(await loadMap(id))) return;
@@ -599,6 +803,14 @@ async function goTitan() {
 }
 async function lockCombat() {
   game.sfx.start();
+  // tela dividida com um controle só: o jogador 1 usa o mouse, então trava
+  if (pads.active && !(duel?.split && pads.list.length < 2)) {
+    // no controle não precisa travar o mouse
+    ctl.freeLook = true; ctl.padPlay = true;
+    match?.pause(false); duel?.pause(false); $('cpause').hidden = true;
+    return;
+  }
+  ctl.padPlay = false;
   const ok = await ctl.lock();
   if (!ok) {
     // a página não deixou travar o mouse: joga assim mesmo, com o mouse solto girando a câmera
@@ -614,14 +826,18 @@ function showCPause(ready: boolean) {
     $('cpKick').textContent = ready ? 'Pronto' : 'Pausado';
     $('cpTitle').textContent = h.name;
     const nn = duel.net ? duel.net.hc.ids.length : 0;
-    $('cpSub').textContent = duel.net ? `${game.map.name} · online, ${nn} ${nn === 1 ? 'jogador' : 'jogadores'}${t.foes ? ` e ${t.foes} ${t.foes === 1 ? 'bot' : 'bots'}` : ''} · ${t.mode === 'teams' ? 'equipes' : 'todos contra todos'}` : `${game.map.name} · ${t.mode === 'teams' ? `equipes, ${t.allies ? `${t.allies} aliados` : 'sozinho'} contra ${t.foes}` : `todos contra todos, ${t.foes} ${t.foes === 1 ? 'adversário' : 'adversários'}`}`;
+    const two = duel.split ? ' · tela dividida' : '';
+    $('cpTitle').textContent = duel.split ? `${h.name} × ${heroById(duel.locals[1].h.def.id).name}` : h.name;
+    $('cpSub').textContent = duel.net ? `${game.map.name} · online, ${nn} ${nn === 1 ? 'jogador' : 'jogadores'}${t.foes ? ` e ${t.foes} ${t.foes === 1 ? 'bot' : 'bots'}` : ''} · ${t.mode === 'teams' ? 'equipes' : 'todos contra todos'}`
+      : t.mode === 'free' ? `${game.map.name} · destruição livre${two}`
+      : `${game.map.name} · ${t.mode === 'teams' ? `equipes, ${t.allies ? `${t.allies} aliados` : duel.split ? 'só vocês' : 'sozinho'} contra ${t.foes}` : duel.split ? `um contra o outro${t.foes ? `, mais ${t.foes} ${t.foes === 1 ? 'bot' : 'bots'}` : ''}` : `todos contra todos, ${t.foes} ${t.foes === 1 ? 'adversário' : 'adversários'}`}${two}`;
     const keys = $('cpKeys');
     keys.hidden = !ready;
-    if (ready) { keys.innerHTML = keysHtml(KEYS_TITAN); keys.dataset.k = 'titan'; }
+    if (ready) { keys.innerHTML = keysHtml(pads.active || duel.split ? padKeysTitan() : KEYS_TITAN); keys.dataset.k = 'titan'; }
     $('cresume').textContent = ready ? 'Começar' : 'Continuar';
     $('cresume').classList.toggle('primary', ready);
     $('chelp').hidden = true;
-    $('cpFoot').textContent = `${t.lives} ${t.lives === 1 ? 'vida' : 'vidas'} · ${game.stats.destroyed.toLocaleString('pt-BR')} pedaços no chão`;
+    $('cpFoot').textContent = `${t.mode === 'free' ? 'Sem limite de vidas' : `${t.lives} ${t.lives === 1 ? 'vida' : 'vidas'}`} · ${game.stats.destroyed.toLocaleString('pt-BR')} pedaços no chão`;
     $('cpause').hidden = false;
     $('cresume').focus({ preventScroll: true });
     return;
@@ -636,7 +852,8 @@ function showCPause(ready: boolean) {
     : `Todos contra todos · ${cfg.enemies} adversários · ${DIFF_NAME[cfg.diff] ?? ''}`;
   const keys = $('cpKeys');
   keys.hidden = !ready;
-  if (ready && keys.dataset.k !== 'combat') { keys.innerHTML = keysHtml(COMBAT_KEYS); keys.dataset.k = 'combat'; }
+  const kk = pads.active ? 'combat-pad' : 'combat';
+  if (ready && keys.dataset.k !== kk) { keys.innerHTML = keysHtml(pads.active ? padKeysCombat() : COMBAT_KEYS); keys.dataset.k = kk; }
   $('cresume').textContent = ready ? 'Começar' : 'Continuar';
   $('cresume').classList.toggle('primary', ready);
   $('chelp').hidden = ready;
@@ -894,6 +1111,7 @@ function loop(now: number) {
 }
 
 function frame(dt: number) {
+  padTick(dt);
   game.timeScale += ((wheel.open ? 0.1 : game.slowmo ? 0.22 : 1) - game.timeScale) * (1 - Math.exp(-dt * (wheel.open ? 12 : 6)));
   const cam = game.render.camera;
   if (duel) {
@@ -925,7 +1143,18 @@ function frame(dt: number) {
   }
   U_TIME.value += dt;
   preview.update(dt);
-  r.render();
+  if (duel?.split) {
+    // uma câmera por jogador, cada uma na sua metade; a tremida vale para as duas
+    const vs = duel.views().map((v) => {
+      const s = r.shake * 0.35, p = v.pos.clone();
+      if (s > 0.001) p.add(new THREE.Vector3((Math.random() - .5) * s, (Math.random() - .5) * s, (Math.random() - .5) * s));
+      return { pos: p, quat: v.quat, fov: v.fov };
+    });
+    r.renderViews(vs);
+  } else {
+    if (r.splitN !== 1) r.setSplit(1);
+    r.render();
+  }
   hudT -= dt;
   if (hudT <= 0 && started) {
     hudT = 0.1;

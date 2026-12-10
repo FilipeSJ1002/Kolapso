@@ -12,11 +12,12 @@ import { BINDS, keyOf, keyName, setBind, resetBinds, captureNext } from './input
 import { HEROES, heroById } from './titan/heroes';
 import { DEFAULT_DUEL, DIFF_T, type DuelCfg } from './titan/duel';
 import type { OnlineUI } from './titan/lobby';
+import { BTN, btnName, pads } from './pad';
 
 export interface FpsSave { prefs: Prefs; look: Look; loadout: Loadout; cfg: MatchCfg }
 /** quality: -1 automática, 0..3 fixa */
-export interface Opts { quality: number; music: boolean; sound: boolean; res: number; shadows: boolean; vol: boolean; ao: boolean; bloom: boolean; cap: number }
-export const DEFAULT_OPTS: Opts = { quality: -1, music: true, sound: true, res: 1, shadows: true, vol: true, ao: true, bloom: true, cap: 0 };
+export interface Opts { quality: number; music: boolean; sound: boolean; res: number; shadows: boolean; vol: boolean; ao: boolean; bloom: boolean; cap: number; padSens: number; padInvert: boolean }
+export const DEFAULT_OPTS: Opts = { quality: -1, music: true, sound: true, res: 1, shadows: true, vol: true, ao: true, bloom: true, cap: 0, padSens: 1, padInvert: false };
 
 interface Row {
   label: string;
@@ -95,7 +96,25 @@ export const keysHtml = (list: [string[], string][]) => list.map(([k, t]) => `<s
 export const COMBAT_KEYS = KEYS_COMBAT;
 export const KEYS_TITAN: [string[], string][] = [
   [['W', 'A', 'S', 'D'], 'Andar / voar'], [['Espaço'], 'Pular / subir'], [['C'], 'Descer'], [['F'], 'Voar ou pousar'],
-  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'],
+  [['Clique'], 'Soco (segure: carregado)'], [['Direito'], 'Poder'], [['Q'], 'Especial'], [['Shift'], 'Correr / disparada'], [['Tab'], 'Trocar de herói (livre)'],
+];
+// no controle (nomes dos botões como estão nele: Xbox ou PlayStation)
+const b = (...i: number[]) => i.map((x) => btnName(x));
+const STICKS: [string[], string][] = [[['Analógico esq.'], 'Andar'], [['Analógico dir.'], 'Olhar']];
+export const padKeysTitan = (): [string[], string][] => [
+  [['Analógico esq.'], 'Andar / voar'], [['Analógico dir.'], 'Olhar'], [b(BTN.A), 'Pular / subir'], [b(BTN.B), 'Descer'], [b(BTN.LB), 'Voar ou pousar'],
+  [b(BTN.X, BTN.RT), 'Soco (segure: carregado)'], [b(BTN.LT), 'Poder'], [b(BTN.Y), 'Especial'], [b(BTN.RB), 'Correr / disparada'],
+  [b(BTN.BACK), 'Trocar de herói (livre)'], [b(BTN.START), 'Pausa'],
+];
+export const padKeysCombat = (): [string[], string][] => [
+  ...STICKS, [b(BTN.LS), 'Correr'], [b(BTN.A), 'Pular'], [b(BTN.B), 'Agachar'], [b(BTN.RT), 'Atirar'], [b(BTN.LT), 'Mirar'],
+  [b(BTN.X), 'Recarregar'], [b(BTN.Y), 'Trocar de arma'], [b(BTN.RB), 'Granada'], [b(BTN.LB), 'Segurar para curar'],
+  [b(BTN.UP), 'Lanterna'], [b(BTN.DOWN), 'Visão noturna'], [b(BTN.LEFT, BTN.RIGHT), 'Inclinar'], [b(BTN.RS), 'Olhar o corpo'], [b(BTN.BACK), 'Placar'], [b(BTN.START), 'Pausa'],
+];
+export const padKeysSandbox = (): [string[], string][] => [
+  [['Analógico esq.'], 'Voar'], [['Analógico dir.'], 'Olhar'], [b(BTN.A, BTN.B), 'Subir e descer'], [b(BTN.LS), 'Voar rápido'],
+  [b(BTN.RT), 'Usar a ferramenta'], [b(BTN.LT), 'Ação secundária'], [b(BTN.LB, BTN.RB), 'Trocar de ferramenta'], [b(BTN.UP, BTN.DOWN), 'Tamanho'],
+  [b(BTN.Y), 'Câmera lenta'], [b(BTN.X), 'Horário do dia'], [b(BTN.RIGHT), 'Modo foto'], [b(BTN.LEFT, BTN.LEFT), 'Rebobinar o mapa'], [b(BTN.BACK), 'Ajuda'], [b(BTN.START), 'Pausa'],
 ];
 
 export class Menu {
@@ -264,9 +283,26 @@ export class Menu {
   }
   private backBtn() { return `<button class="mb ghost" data-go="back">${ico('back')}Voltar</button>`; }
 
+  private keyList: [string, string][] = [];
   private setKeys(list: [string, string][]) {
+    this.keyList = list;
     const el = document.getElementById('mKeys');
-    if (el) el.innerHTML = list.map(([k, t]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join('')}${esc(t)}</span>`).join('');
+    if (!el) return;
+    // no controle: os mesmos atalhos com os botões dele
+    const P: Record<string, string> = { Enter: btnName(BTN.A), Esc: btnName(BTN.B) };
+    const L = pads.active ? list.map(([k, t]) => [k.split(' ').map((x) => P[x] ?? x).join(' '), t] as [string, string]) : list;
+    el.innerHTML = L.map(([k, t]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join('')}${esc(t)}</span>`).join('');
+  }
+  /** ligaram ou soltaram um controle, ou passaram a usar outro jeito de jogar: refaz as dicas */
+  padChanged() {
+    this.setKeys(this.keyList);
+    if (!this.root.hidden && (this.panel === 'controls' || this.panel === 'titan')) {
+      // guarda o que estava em foco (linha ou botão) para devolver depois de redesenhar
+      const d = (document.activeElement as HTMLElement | null)?.dataset;
+      const sel = d?.row != null ? `[data-row="${d.row}"]` : d?.go ? `[data-go="${d.go}"]` : '';
+      this.render();
+      if (sel) this.root.querySelector<HTMLElement>(sel)?.focus({ preventScroll: true });
+    }
   }
 
   private render() {
@@ -317,6 +353,7 @@ export class Menu {
     }));
     const rowsKeys: [string, string][] = [['↑ ↓', 'Navegar'], ['← →', 'Mudar'], ['Esc', 'Voltar']];
     if (p === 'main') this.setKeys([['↑ ↓', 'Navegar'], ['Enter', 'Selecionar']]);
+    else if (p === 'titan') this.setKeys([['↑ ↓', 'Navegar'], ['← →', 'Mudar'], ['Enter', 'Selecionar'], ['Esc', 'Voltar']]);
     else if (p === 'destroy') this.setKeys([['← → ↑ ↓', 'Escolher'], ['Esc', 'Voltar']]);
     else if (p === 'controls' || p === 'achs') this.setKeys([['Esc', 'Voltar']]);
     else this.setKeys(rowsKeys);
@@ -373,22 +410,31 @@ export class Menu {
   }
 
   private titanHtml() {
-    const c = this.titan, teams = c.mode === 'teams';
+    const c = this.titan, teams = c.mode === 'teams', free = c.mode === 'free', two = !!c.split;
     const maps = MAPS.filter((m) => !m.soon);
     const ids = HEROES.map((h) => h.id);
+    const MODES: DuelCfg['mode'][] = ['ffa', 'teams', 'free'];
+    const MODE_T = { ffa: 'Todos contra todos', teams: 'Equipes', free: 'Livre (só destruir)' };
+    c.hero2 ??= ids.find((x) => x !== c.hero) ?? ids[0];
     const rows: Row[] = [
-      { label: 'Herói', value: () => heroById(c.hero).name, step: (d) => { c.hero = cycle(ids, c.hero, d); } },
-      { sec: 'Luta', label: 'Mapa', value: () => maps.find((m) => m.id === c.map)?.name ?? maps[0].name, step: (d) => { c.map = cycle(maps.map((m) => m.id), c.map, d); } },
-      { label: 'Modo', value: () => (teams ? 'Equipes' : 'Todos contra todos'), step: () => { c.mode = teams ? 'ffa' : 'teams'; } },
+      { label: two ? 'Herói · jogador 1' : 'Herói', value: () => heroById(c.hero).name, step: (d) => { c.hero = cycle(ids, c.hero, d); } },
+      { label: 'Jogadores', value: () => (two ? (pads.list.length ? '2 · tela dividida' : '2 · ligue um controle') : '1'), step: () => { c.split = !c.split; } },
     ];
-    if (teams) rows.push({ label: 'Aliados', value: () => (c.allies ? `${c.allies} bots` : 'Só você'), step: (d) => { c.allies = Math.max(0, Math.min(3, c.allies + d)); } });
+    if (two) rows.push({ label: 'Herói · jogador 2', value: () => heroById(c.hero2!).name, step: (d) => { c.hero2 = cycle(ids, c.hero2!, d); } });
     rows.push(
-      { label: teams ? 'Inimigos' : 'Adversários', value: () => `${c.foes} ${c.foes === 1 ? 'bot' : 'bots'}`, step: (d) => { c.foes = Math.max(1, Math.min(5, c.foes + d)); } },
+      { sec: 'Luta', label: 'Mapa', value: () => maps.find((m) => m.id === c.map)?.name ?? maps[0].name, step: (d) => { c.map = cycle(maps.map((m) => m.id), c.map, d); } },
+      { label: 'Modo', value: () => MODE_T[c.mode] ?? MODE_T.ffa, step: (d) => { c.mode = cycle(MODES, c.mode, d); } },
+    );
+    if (teams) rows.push({ label: 'Aliados', value: () => (c.allies ? `${c.allies} bots` : two ? 'Só vocês' : 'Só você'), step: (d) => { c.allies = Math.max(0, Math.min(3, c.allies + d)); } });
+    if (!free) rows.push(
+      { label: teams ? 'Inimigos' : 'Adversários', value: () => (c.foes ? `${c.foes} ${c.foes === 1 ? 'bot' : 'bots'}` : 'Nenhum bot'), step: (d) => { c.foes = Math.max(two && !teams ? 0 : 1, Math.min(5, c.foes + d)); } },
       { label: 'Vidas', value: () => `${c.lives}`, step: (d) => { c.lives = Math.max(1, Math.min(5, c.lives + d)); } },
       { label: 'Dificuldade', value: () => DIFF_T[c.diff], step: (d) => { c.diff = wrap(c.diff + d, 3); } },
     );
-    return `${this.head('Titãs', 'Nova luta', 'Contra bots ou com amigos')}${this.rowsHtml(rows)}
-      <button class="mb primary" data-go="play-titan">Lutar</button>
+    const note = two ? `<p class="mnote">Tela dividida: o jogador 1 joga no teclado e mouse (ou no primeiro controle) e o jogador 2 no controle.${pads.list.length ? '' : ' <b>Ligue um controle e aperte um botão nele.</b>'}${!free && !teams ? ' Um contra o outro.' : ' Os dois do mesmo lado.'}</p>`
+      : free ? '<p class="mnote">Sem adversários e sem vidas contadas. Troque de herói a qualquer hora (Tab ou o botão de voltar do controle).</p>' : '';
+    return `${this.head('Titãs', free ? 'Destruição livre' : 'Nova luta', free ? 'Um herói, a cidade inteira e nada no caminho' : 'Contra bots ou com amigos')}${this.rowsHtml(rows)}${note}
+      <button class="mb primary" data-go="play-titan">${free ? 'Destruir' : 'Lutar'}</button>
       <button class="mb" data-go="online">Jogar online</button>
       ${this.backBtn()}`;
   }
@@ -508,7 +554,7 @@ export class Menu {
     const ab = (k: string, a: { name: string; desc: string }) => `<li><kbd>${k}</kbd><span><b>${esc(a.name)}</b> ${esc(a.desc)}</span></li>`;
     return `<p class="mk caps">${esc(h.title)}</p><h3 class="gunname" style="color:${h.color}">${esc(h.name)}</h3><p class="gundesc">${esc(h.desc)}</p>
       <div class="mstats">${st}</div>
-      <ul class="tskills">${ab('Direito', h.power)}${ab('Q', h.special)}${ab('Shift', h.dash)}</ul>`;
+      <ul class="tskills">${pads.active ? `${ab(btnName(BTN.LT), h.power)}${ab(btnName(BTN.Y), h.special)}${ab(btnName(BTN.RB), h.dash)}` : `${ab('Direito', h.power)}${ab('Q', h.special)}${ab('Shift', h.dash)}`}</ul>`;
   }
 
   private destroyHtml() {
@@ -581,6 +627,8 @@ export class Menu {
       { label: 'Ajustes finos', value: () => (o.res < 1 || !o.shadows || !o.vol || !o.ao || !o.bloom || o.cap ? 'Personalizados' : 'Padrão'), step: () => { this.pendingGo = 'video'; } },
       { sec: 'Áudio', label: 'Música', value: () => (o.music ? 'Ligada' : 'Desligada'), step: () => { o.music = !o.music; } },
       { label: 'Efeitos sonoros', value: () => (o.sound ? 'Ligados' : 'Desligados'), step: () => { o.sound = !o.sound; } },
+      { sec: 'Controle', label: 'Sensibilidade do analógico', value: () => o.padSens.toFixed(1), step: (d) => { o.padSens = Math.max(0.4, Math.min(2.5, Math.round((o.padSens + d * 0.1) * 10) / 10)); } },
+      { label: 'Inverter vertical', value: () => (o.padInvert ? 'Sim' : 'Não'), step: () => { o.padInvert = !o.padInvert; } },
     ];
     return `${this.head('Ajustes', 'Opções')}${this.rowsHtml(rows)}<button class="mb" data-go="keys">Teclas</button>${this.backBtn()}`;
   }
@@ -621,9 +669,14 @@ export class Menu {
   }
 
   private controlsHtml() {
-    return `${this.head('Ajuda', 'Controles')}
-      <p class="msec caps">Destruição</p><div class="kgrid">${keysHtml(KEYS_SANDBOX)}</div>
-      <p class="msec caps">Combate</p><div class="kgrid">${keysHtml(KEYS_COMBAT)}</div>
+    const pad = pads.list.length > 0;
+    return `${this.head('Ajuda', 'Controles', pad ? 'Controle ligado: dá para jogar tudo nele' : 'Também dá para jogar com controle: é só ligar e apertar um botão')}
+      ${pad ? `<p class="msec caps">Controle · Destruição</p><div class="kgrid">${keysHtml(padKeysSandbox())}</div>
+      <p class="msec caps">Controle · Titãs</p><div class="kgrid">${keysHtml(padKeysTitan())}</div>
+      <p class="msec caps">Controle · Combate</p><div class="kgrid">${keysHtml(padKeysCombat())}</div>` : ''}
+      <p class="msec caps">Teclado · Destruição</p><div class="kgrid">${keysHtml(KEYS_SANDBOX)}</div>
+      <p class="msec caps">Teclado · Titãs</p><div class="kgrid">${keysHtml(KEYS_TITAN)}</div>
+      <p class="msec caps">Teclado · Combate</p><div class="kgrid">${keysHtml(KEYS_COMBAT)}</div>
       ${this.backBtn()}`;
   }
 

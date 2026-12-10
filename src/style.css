@@ -456,7 +456,26 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 #titan .tend tr.me td { color: var(--ember-hi); }
 #titan .tend .row { display: flex; gap: 10px; margin-top: 12px; }
 #titan .tend .mb { width: auto; white-space: nowrap; }
-#titan.over .tabil, #titan.over .tcross { display: none; }
+#titan.over .tabil, #titan.over .tcross, #titan.over .tloc { display: none; }
+/* tela dividida: uma mira e um painel de habilidades em cada metade, com uma linha no meio */
+#titan .tcross.c2, #titan .tloc { display: none; }
+#titan.split::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(0, 0, 0, .7); box-shadow: 0 0 0 1px rgba(255, 255, 255, .06); }
+#titan.split .tcross { left: 25%; }
+#titan.split .tcross.c2 { display: block; left: 75%; }
+#titan.split .tabil { display: none; }
+#titan.split .tloc { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; position: absolute; bottom: 16px; width: calc(50% - 40px); }
+#titan.split .tloc.l0 { left: 20px; }
+#titan.split .tloc.l1 { left: calc(50% + 20px); }
+#titan.split .tloc p { flex-basis: 100%; margin: 0 0 2px; text-align: center; font: 600 12px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+#titan.split .tloc p b { color: var(--c); }
+#titan.split .ta { min-width: 0; padding: 5px 8px; }
+#titan.split .ta b { font-size: 11px; }
+#titan.split .tbig b { font-size: 54px; }
+/* livre: contador de destruição no lugar do placar */
+#titan .tcount { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); font: 500 13px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); display: none; }
+#titan .tcount b { display: block; text-align: center; font: 700 30px/1 var(--display); letter-spacing: .04em; color: var(--text); margin-bottom: 4px; }
+#titan.free .tcount { display: block; }
+#titan .tfb[hidden] { display: none; }
 #titan .thint { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); color: var(--dim); font-size: 13px; }
 /* câmera corporal do Combate */
 #bodycam { position: fixed; right: 34px; top: 26px; z-index: 4; pointer-events: none; display: grid; justify-items: end; gap: 3px; font: 500 15px/1.15 ui-monospace, 'Consolas', monospace; color: rgba(255, 255, 255, .85); text-shadow: 0 0 3px rgba(0, 0, 0, .9); letter-spacing: .04em; }

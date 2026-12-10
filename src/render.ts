@@ -704,9 +704,37 @@ export class Render {
   resize() {
     const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight);
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.camera.aspect = w / h;
+    // tela dividida: o pós-processamento trabalha no tamanho de uma metade
+    this.composer.setSize(w / this.splitN, h);
+    this.camera.aspect = w / this.splitN / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** quantas câmeras dividem a tela (1 = tela inteira) */
+  splitN = 1;
+  setSplit(n: number) {
+    if (n === this.splitN) return;
+    this.splitN = n;
+    this.resize();
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, Math.max(2, innerWidth), Math.max(2, innerHeight));
+  }
+  /** Tela dividida: desenha cada câmera numa faixa vertical da tela, com todo o pós-processamento. */
+  renderViews(views: { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number }[]) {
+    const n = views.length;
+    this.setSplit(n);
+    const W = Math.max(2, innerWidth), H = Math.max(2, innerHeight), w = W / n;
+    const cam = this.camera, r = this.renderer;
+    r.setScissorTest(true);
+    for (let i = 0; i < n; i++) {
+      const v = views[i];
+      cam.position.copy(v.pos); cam.quaternion.copy(v.quat);
+      cam.fov = v.fov; cam.aspect = w / H; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      r.setViewport(i * w, 0, w, H); r.setScissor(i * w, 0, w, H);
+      this.render();
+    }
+    r.setScissorTest(false);
+    r.setViewport(0, 0, W, H);
   }
 
   makeClouds() {

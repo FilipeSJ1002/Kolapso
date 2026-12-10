@@ -277,8 +277,8 @@ export class Truck {
     // controles
     let thr = 0, st = 0, turbo = false;
     if (this.driving && this.ctl.enabled) {
-      thr = ((k.has('KeyW') || k.has('ArrowUp')) ? 1 : 0) - ((k.has('KeyS') || k.has('ArrowDown')) ? 1 : 0) - this.ctl.stick.y;
-      st = ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0) - ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0) - this.ctl.stick.x;
+      thr = ((k.has('KeyW') || k.has('ArrowUp')) ? 1 : 0) - ((k.has('KeyS') || k.has('ArrowDown')) ? 1 : 0) - (this.ctl.stick.y || this.ctl.padMove.y);
+      st = ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0) - ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0) - (this.ctl.stick.x || this.ctl.padMove.x);
       turbo = k.has('ShiftLeft') || k.has('ShiftRight') || this.ctl.stick.length() > 0.95;
       if (k.has('Space')) this.jump();
       thr = Math.max(-1, Math.min(1, thr)); st = Math.max(-1, Math.min(1, st));

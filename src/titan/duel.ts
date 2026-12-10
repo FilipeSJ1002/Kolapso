@@ -14,7 +14,12 @@ import { raycast } from '../raycast';
 import { SX, SY, SZ } from '../config';
 import { M } from '../materials';
 
-export interface DuelCfg { hero: string; map: string; mode: 'ffa' | 'teams'; foes: number; allies: number; lives: number; diff: number; /** heróis dos adversários, em ordem (opcional) */ foeIds?: string[] }
+export interface DuelCfg {
+  hero: string; map: string; mode: 'ffa' | 'teams' | 'free'; foes: number; allies: number; lives: number; diff: number;
+  /** heróis dos adversários, em ordem (opcional) */ foeIds?: string[];
+  /** herói do jogador 2 (tela dividida); sem ele, joga um só */ p2?: string;
+  /** escolhas do menu: dois jogadores e o herói do segundo */ split?: boolean; hero2?: string;
+}
 export const DEFAULT_DUEL: DuelCfg = { hero: 'aurora', map: 'cidade', mode: 'ffa', foes: 1, allies: 0, lives: 3, diff: 1 };
 export const DIFF_T = ['Fácil', 'Normal', 'Difícil'];
 
@@ -24,6 +29,19 @@ const UP = new THREE.Vector3(0, 1, 0);
 const TEAM_HUE = ['#5aa8ff', '#ff5a5a', '#5aff9a', '#ffd25a', '#d25aff', '#5affef'];
 
 interface Fx { m: THREE.Mesh; t: number; life: number; kind: number; r: number }
+/** Câmera de um jogador neste quadro. */
+export interface View { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number }
+/** Um jogador neste computador: herói, câmera e comandos (o 1 usa teclado e mouse; o 2, um controle). */
+export interface Local {
+  h: Hero; i: number;
+  look: { yaw: number; pitch: number };
+  keys: Set<string>; edges: Set<string>;
+  mouseL: boolean; mouseR: boolean;
+  /** analógico de andar (x: direita, y: para baixo) */
+  move: THREE.Vector2;
+  camOff: THREE.Vector3; camInit: boolean; fov: number; spec: Hero | null;
+  view: View;
+}
 interface Ball { m: THREE.Mesh; p: THREE.Vector3; v: THREE.Vector3; owner: Hero; t: number }
 interface Rock { b: any; owner: Hero; t: number }
 
@@ -37,11 +55,13 @@ const addMat = (c: number, o = 1) => new THREE.MeshBasicMaterial({ color: c, tra
 /** HUD (DOM), feito uma vez. */
 class Hud {
   root: HTMLElement; bars: HTMLElement; abil: HTMLElement; feed: HTMLElement; big: HTMLElement; end: HTMLElement; tags: HTMLElement; cross: HTMLElement; mark: HTMLElement; hint: HTMLElement;
+  cross2: HTMLElement; count: HTMLElement; loc: HTMLElement[];
   constructor() {
     this.root = document.getElementById('titan') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'titan' }));
-    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tbig"></div><div class="tabil"></div><div class="thint"></div><div class="tend" hidden></div>';
+    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tcross c2"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tcount"></div><div class="tbig"></div><div class="tabil"></div><div class="tloc l0"></div><div class="tloc l1"></div><div class="thint"></div><div class="tend" hidden></div>';
     const q = (c: string) => this.root.querySelector('.' + c) as HTMLElement;
     this.bars = q('tbars'); this.abil = q('tabil'); this.feed = q('tfeed'); this.big = q('tbig'); this.end = q('tend'); this.tags = q('ttags'); this.cross = q('tcross'); this.mark = q('tmark'); this.hint = q('thint');
+    this.cross2 = q('c2'); this.count = q('tcount'); this.loc = [q('l0'), q('l1')];
     this.root.hidden = true;
   }
 }
@@ -57,18 +77,18 @@ export class Duel implements Arena {
   private stopT = 0;
   over = false; paused = false; time = 0;
   private respawnQ: { h: Hero; t: number }[] = [];
-  private camOff = new THREE.Vector3(); private camInit = false; private fov = 72;
   private hud: Hud;
   private feedL: { txt: string; t: number }[] = [];
   private bigT = 0;
-  private edges = new Set<string>();
-  private mouseL = false; private mouseR = false;
   private tagEls = new Map<Hero, HTMLElement>();
   private hudT = 0;
-  private spec: Hero | null = null;
+  /** quem joga neste computador (1 ou 2, na tela dividida) */
+  locals: Local[] = [];
+  get split() { return this.locals.length > 1; }
+  get free() { return this.cfg.mode === 'free'; }
   /** teste: um bot joga no seu lugar */
   auto = false;
-  autoplay(diff = 2) { this.auto = true; this.brains.set(this.me!, new HeroBrain(this.me!, diff)); }
+  autoplay(diff = 2) { this.auto = true; for (const L of this.locals) this.brains.set(L.h, new HeroBrain(L.h, diff)); }
   /** online: a ligação com a sala (null = luta só sua) */
   net: NetLink | null = null;
   private netT = 0;
@@ -84,7 +104,9 @@ export class Duel implements Arena {
     const cam = g.render.camera;
     cam.near = 0.15; cam.far = 1800; cam.updateProjectionMatrix();
     // times: no "todos contra todos" cada um é o seu time
-    const ffa = cfg.mode === 'ffa';
+    const ffa = cfg.mode === 'ffa', free = cfg.mode === 'free';
+    if (free) { cfg.foes = 0; cfg.allies = 0; }
+    const two = !!cfg.p2 && !net;
     const mine = heroById(cfg.hero);
     const pool = HEROES.filter((h) => h.id !== mine.id);
     const pick = (i: number) => (i < pool.length ? pool[i] : HEROES[(Math.random() * HEROES.length) | 0]);
@@ -112,9 +134,16 @@ export class Duel implements Arena {
       }
       const slot = Math.max(0, net.hc.ids.indexOf(net.me)), all = Math.max(2, net.expected);
       this.heroes.forEach((h, i) => this.place(h, h.isPlayer ? slot : net.hc.ids.length + i - 1, all, true));
-    } else this.me = this.add(new Hero(this, mine, 0, 'Você', true), cfg);
-    if (!net && !ffa) for (let i = 0; i < cfg.allies; i++) { const d = order[k++ % order.length] ?? pick(i); this.add(new Hero(this, d, 0, nameOf(d.id, d.name)), cfg); }
-    if (!net) for (let i = 0; i < cfg.foes; i++) { const d = cfg.foeIds?.[i] ? heroById(cfg.foeIds[i]) : order[k++ % order.length] ?? pick(i); this.add(new Hero(this, d, ffa ? i + 1 : 1, nameOf(d.id, d.name)), cfg); }
+    } else this.me = this.add(new Hero(this, mine, 0, two ? 'Jogador 1' : 'Você', true), cfg);
+    this.locals.push(this.mkLocal(this.me, 0, ctl, ctl.keys, ctl.padMove));
+    if (two) {
+      // jogador 2: no "todos contra todos" é adversário; em equipes e no livre, joga junto
+      const h2 = this.add(new Hero(this, heroById(cfg.p2!), ffa ? 1 : 0, 'Jogador 2', true), cfg);
+      this.locals.push(this.mkLocal(h2, 1, { yaw: 0, pitch: -0.1 }, new Set(), new THREE.Vector2()));
+    }
+    const fo = ffa ? this.locals.length : 1;
+    if (!net && !ffa && !free) for (let i = 0; i < cfg.allies; i++) { const d = order[k++ % order.length] ?? pick(i); this.add(new Hero(this, d, 0, nameOf(d.id, d.name)), cfg); }
+    if (!net) for (let i = 0; i < cfg.foes; i++) { const d = cfg.foeIds?.[i] ? heroById(cfg.foeIds[i]) : order[k++ % order.length] ?? pick(i); this.add(new Hero(this, d, ffa ? i + fo : 1, nameOf(d.id, d.name)), cfg); }
     if (ffa && !net) this.me.team = 0;
     // cada um nasce caindo do céu num canto da arena
     const n = this.heroes.length;
@@ -123,15 +152,26 @@ export class Duel implements Arena {
     this.hud.end.hidden = true;
     this.hud.feed.innerHTML = ''; this.hud.big.textContent = '';
     this.hud.tags.innerHTML = '';
+    this.hud.root.classList.toggle('split', this.split);
+    this.hud.root.classList.toggle('free', free);
+    this.hud.count.textContent = '';
     this.buildBars();
     this.buildAbil();
-    this.ctl.yaw = this.me.yaw; this.ctl.pitch = -0.1;
+    for (const L of this.locals) { L.look.yaw = L.h.yaw; L.look.pitch = -0.1; }
     g.sfx.setWar(false);
-    this.big(`${mine.name}`, 'Derrube todos · a cidade é o ringue', 2.6);
+    if (free) this.big(this.split ? 'Destruição livre' : mine.name, 'Sem adversários · derrube a cidade inteira', 2.6);
+    else if (this.split) this.big('Tela dividida', ffa ? 'Jogador 1 contra Jogador 2' : 'Os dois juntos', 2.6);
+    else this.big(`${mine.name}`, 'Derrube todos · a cidade é o ringue', 2.6);
   }
 
+  private mkLocal(h: Hero, i: number, look: { yaw: number; pitch: number }, keys: Set<string>, move: THREE.Vector2): Local {
+    return { h, i, look, keys, edges: new Set(), mouseL: false, mouseR: false, move, camOff: new THREE.Vector3(), camInit: false, fov: 72, spec: null, view: { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 72 } };
+  }
+  /** como o herói aparece no placar */
+  label(h: Hero) { return h.isPlayer && !this.split ? 'Você' : h.name; }
+
   private add(h: Hero, cfg: DuelCfg) {
-    h.lives = cfg.lives;
+    h.lives = cfg.mode === 'free' ? 1 : cfg.lives;
     h.body.onGib = (spec) => this.gibs.spawn(spec);
     this.heroes.push(h);
     if (!h.isPlayer && !h.remote) this.brains.set(h, new HeroBrain(h, cfg.diff));
@@ -154,7 +194,7 @@ export class Duel implements Arena {
     if (ms) for (const m of ms) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
     this.beams.delete(h);
     this.tagEls.get(h)?.remove(); this.tagEls.delete(h);
-    if (this.spec === h) this.spec = null;
+    for (const L of this.locals) if (L.spec === h) L.spec = null;
     this.buildBars();
     this.feedL.unshift({ txt: `${h.name} saiu`, t: 5 }); this.feedL.length = Math.min(5, this.feedL.length); this.renderFeed();
     this.checkEnd();
@@ -190,7 +230,13 @@ export class Duel implements Arena {
 
   // ================= Arena =================
   hitStop(t: number) { this.stopT = Math.max(this.stopT, t); }
-  dist(x: number, y: number, z: number) { return this.g.render.camera.position.distanceTo(_v.set(x, y, z)); }
+  dist(x: number, y: number, z: number) {
+    _v.set(x, y, z);
+    if (!this.split) return this.g.render.camera.position.distanceTo(_v);
+    let d = 1e9;
+    for (const L of this.locals) d = Math.min(d, L.view.pos.distanceTo(_v));
+    return d;
+  }
   shake(k: number, x: number, y: number, z: number) {
     const d = this.dist(x, y, z);
     const r = this.g.render;
@@ -260,38 +306,74 @@ export class Duel implements Arena {
   }
 
   ko(v: Hero, by: Hero | null) {
-    const txt = by && by !== v ? `${by.name} derrubou ${v.isPlayer ? 'você' : v.name}` : `${v.isPlayer ? 'Você caiu' : v.name + ' caiu'}`;
+    const me1 = v.isPlayer && !this.split;
+    const txt = by && by !== v ? `${by.name} derrubou ${me1 ? 'você' : v.name}` : `${me1 ? 'Você caiu' : v.name + ' caiu'}`;
     this.feedL.unshift({ txt, t: 6 }); this.feedL.length = Math.min(5, this.feedL.length);
     this.renderFeed();
-    if (v.isPlayer) this.big('Nocaute', v.lives > 0 ? `${v.lives} ${v.lives === 1 ? 'vida' : 'vidas'} · voltando…` : 'Sem vidas', 3);
+    // no livre, ninguém perde vida: cai e volta
+    if (this.free) v.lives = 1;
+    if (this.free) { if (v.isPlayer) this.big('Caiu', 'voltando…', 2); }
+    else if (v.isPlayer) this.big(this.split ? `${v.name} caiu` : 'Nocaute', v.lives > 0 ? `${v.lives} ${v.lives === 1 ? 'vida' : 'vidas'} · voltando…` : 'Sem vidas', 3);
     else if (by?.isPlayer) this.big('Nocaute!', v.name, 1.6);
     this.g.sfx.explosion(1.5, this.dist(v.pos.x, v.pos.y, v.pos.z));
     this.hitStop(0.18);
-    if (v.lives > 0 && !v.remote) this.respawnQ.push({ h: v, t: 4.5 });
+    if (v.lives > 0 && !v.remote) this.respawnQ.push({ h: v, t: this.free ? 2.5 : 4.5 });
     this.buildBars();
     this.checkEnd();
   }
 
   // ================= entrada =================
-  keyDown(code: string) { this.edges.add(code); }
-  keyUp(_code: string) { /* lido direto de ctl.keys */ }
-  mouseDown(b: number) { if (b === 0) this.mouseL = true; if (b === 2) this.mouseR = true; }
-  mouseUp(b: number) { if (b === 0) this.mouseL = false; if (b === 2) this.mouseR = false; }
-  releaseAll() { this.mouseL = this.mouseR = false; this.edges.clear(); }
-  pause(on: boolean) { this.paused = on; if (on) { this.releaseAll(); this.ctl.keys.clear(); } }
+  keyDown(code: string, i = 0) {
+    const L = this.locals[i];
+    if (!L) return;
+    L.edges.add(code);
+    if (code === 'Tab' && this.free && !this.net) this.swapHero(L, 1);
+  }
+  keyUp(_code: string) { /* lido direto das teclas apertadas */ }
+  mouseDown(b: number, i = 0) { const L = this.locals[i]; if (!L) return; if (b === 0) L.mouseL = true; if (b === 2) L.mouseR = true; }
+  mouseUp(b: number, i = 0) { const L = this.locals[i]; if (!L) return; if (b === 0) L.mouseL = false; if (b === 2) L.mouseR = false; }
+  releaseAll() { for (const L of this.locals) { L.mouseL = L.mouseR = false; L.edges.clear(); } }
+  pause(on: boolean) { this.paused = on; if (on) { this.releaseAll(); for (const L of this.locals) { L.keys.clear(); L.move.set(0, 0); } } }
 
-  private playerInput() {
-    const h = this.me!, k = this.ctl.keys, I = h.in, E = this.edges;
+  /** Livre: troca de herói na hora, no mesmo lugar. */
+  swapHero(L: Local, d: number) {
+    const old = L.h;
+    if (!old.alive) return;
+    const ids = HEROES.map((x) => x.id);
+    const def = HEROES[(ids.indexOf(old.def.id) + d + ids.length) % ids.length];
+    const h = new Hero(this, def, old.team, old.name, true);
+    h.lives = 1; h.body.onGib = (spec) => this.gibs.spawn(spec);
+    h.spawn(old.pos.x, old.pos.y + (h.sc - old.sc) * FEET, old.pos.z, old.yaw);
+    if (def.fly && old.flying) h.flying = true;
+    old.dispose();
+    this.heroes[this.heroes.indexOf(old)] = h;
+    const ms = this.beams.get(old);
+    if (ms) for (const m of ms) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
+    this.beams.delete(old);
+    L.h = h; if (L.i === 0) this.me = h;
+    L.camInit = false;
+    if (L.i === 0) this.cfg.hero = def.id; else this.cfg.p2 = def.id;
+    this.buildBars(); this.buildAbil();
+    this.big(def.name, def.title, 1.4);
+    this.g.sfx.whoosh();
+    this.onHero?.(L.i, def.id);
+  }
+  /** avisa quem guarda as escolhas (o herói trocado no livre fica salvo) */
+  onHero: ((i: number, id: string) => void) | null = null;
+
+  private playerInput(L: Local) {
+    const h = L.h, k = L.keys, I = h.in, E = L.edges, mv = L.move;
     I.mz = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
     I.mx = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    if (!I.mz && !I.mx && (mv.x || mv.y)) { I.mz = -mv.y; I.mx = mv.x; }
     I.up = k.has('Space'); I.down = k.has('KeyC') || k.has('ControlLeft');
     I.boost = k.has('ShiftLeft') || k.has('ShiftRight');
-    I.punch = this.mouseL; I.power = this.mouseR;
+    I.punch = L.mouseL; I.power = L.mouseR;
     I.jump = E.has('Space'); I.special = E.has('KeyQ') || E.has('KeyE'); I.fly = E.has('KeyF');
     I.dash = E.has('ShiftLeft') || E.has('ShiftRight');
     E.clear();
-    this.ctl.pitch = Math.max(-1.45, Math.min(1.45, this.ctl.pitch));
-    h.yaw = this.ctl.yaw; h.pitch = this.ctl.pitch;
+    L.look.pitch = Math.max(-1.45, Math.min(1.45, L.look.pitch));
+    h.yaw = L.look.yaw; h.pitch = L.look.pitch;
   }
 
   // ================= laço =================
@@ -306,9 +388,11 @@ export class Duel implements Arena {
       this.netT -= dt;
       if (this.netT <= 0) { this.netT = 0.5; this.checkEnd(); }
     }
-    if (this.auto && this.me) { this.ctl.yaw = this.me.yaw; this.ctl.pitch = Math.max(-0.5, Math.min(0.3, this.me.pitch)); }
-    else if (this.me && !this.paused) this.playerInput();
-    else if (this.me) { const I = this.me.in; I.mx = I.mz = 0; I.up = I.down = I.boost = I.punch = I.power = I.jump = I.special = I.dash = I.fly = false; }
+    for (const L of this.locals) {
+      if (this.auto) { L.look.yaw = L.h.yaw; L.look.pitch = Math.max(-0.5, Math.min(0.3, L.h.pitch)); }
+      else if (!this.paused) this.playerInput(L);
+      else { const I = L.h.in; I.mx = I.mz = 0; I.up = I.down = I.boost = I.punch = I.power = I.jump = I.special = I.dash = I.fly = false; }
+    }
     // congela o instante do golpe
     if (this.stopT > 0) { this.stopT -= dt; this.camera(dt); this.updateFx(dt * 0.15); this.hudUpdate(dt); return; }
     const sdt = Math.min(dt, 1 / 30) * g.timeScale;
@@ -324,7 +408,7 @@ export class Duel implements Arena {
     this.updateBeams();
     this.updateFx(sdt);
     for (const r of this.respawnQ) r.t -= dt;
-    for (const r of this.respawnQ.filter((x) => x.t <= 0)) { this.place(r.h, 0, 1, false); this.buildBars(); }
+    for (const r of this.respawnQ.filter((x) => x.t <= 0)) { if (this.heroes.includes(r.h)) { this.place(r.h, 0, 1, false); this.buildBars(); } }
     this.respawnQ = this.respawnQ.filter((x) => x.t > 0);
     // corpos sumindo devagar depois de um tempo
     for (const h of this.heroes) if (!h.alive && h.deadT > 4.3 && h.lives > 0) h.body.group.visible = false;
@@ -453,16 +537,27 @@ export class Duel implements Arena {
 
   // ================= câmera de ombro =================
   private camera(dt: number) {
-    const cam = this.g.render.camera;
-    let h = this.me;
-    if (!h) return;
+    for (const L of this.locals) this.view(L, dt);
+    if (!this.split) {
+      const cam = this.g.render.camera, v = this.locals[0]?.view;
+      if (!v) return;
+      cam.position.copy(v.pos); cam.quaternion.copy(v.quat);
+      if (Math.abs(cam.fov - v.fov) > 0.05) { cam.fov = v.fov; cam.updateProjectionMatrix(); }
+      cam.updateMatrixWorld();
+    }
+  }
+  /** As câmeras deste quadro (uma por jogador). */
+  views(): View[] { return this.locals.map((L) => L.view); }
+
+  private view(L: Local, dt: number) {
+    let h: Hero | null = L.h;
     // morto e sem vidas: assiste quem sobrou
     if (!h.alive && h.lives <= 0) {
-      if (!this.spec || (!this.spec.alive && this.spec.lives <= 0)) this.spec = this.heroes.find((x) => x.alive) ?? null;
-      if (this.spec) h = this.spec;
+      if (!L.spec || (!L.spec.alive && L.spec.lives <= 0)) L.spec = this.heroes.find((x) => x.alive) ?? null;
+      if (L.spec) h = L.spec;
     }
     const sc = h.sc;
-    const yaw = this.ctl.yaw, pitch = this.ctl.pitch;
+    const yaw = L.look.yaw, pitch = L.look.pitch;
     const fwd = _v.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     let pivot: THREE.Vector3;
@@ -475,41 +570,42 @@ export class Duel implements Arena {
     const w = this.g.world;
     for (let k = 0; k < 14 && w.solid(Math.floor(pivot.x), Math.floor(pivot.y), Math.floor(pivot.z)); k++) pivot.y += 0.6 * sc;
     const free = (v: THREE.Vector3) => {
-      const L = v.length(), d = v.clone().divideScalar(L);
-      const hit = raycast(w, pivot.x, pivot.y, pivot.z, d.x, d.y, d.z, L + 0.8);
-      return hit ? Math.max(1.2, hit.t - 0.8) : L;
+      const L2 = v.length(), d = v.clone().divideScalar(L2);
+      const hit = raycast(w, pivot.x, pivot.y, pivot.z, d.x, d.y, d.z, L2 + 0.8);
+      return hit ? Math.max(1.2, hit.t - 0.8) : L2;
     };
-    const L = want.length();
+    const Lw = want.length();
     let len = free(want);
-    if (len < L * 0.45) {
+    if (len < Lw * 0.45) {
       // atrás está fechado: tenta por cima do ombro, olhando para baixo
       for (const up of [0.7, 1.4]) {
-        const alt = want.clone().add(_w.set(0, L * up, 0)).setLength(L);
+        const alt = want.clone().add(_w.set(0, Lw * up, 0)).setLength(Lw);
         const l2 = free(alt);
         if (l2 > len * 1.6) { want.copy(alt); len = l2; break; }
       }
     }
     want.setLength(len);
-    if (!this.camInit || dt === 0) { this.camOff.copy(want); this.camInit = true; }
-    else this.camOff.lerp(want, 1 - Math.exp(-dt * (len < this.camOff.length() ? 30 : 10)));
-    cam.position.copy(pivot).add(this.camOff);
+    if (!L.camInit || dt === 0) { L.camOff.copy(want); L.camInit = true; }
+    else L.camOff.lerp(want, 1 - Math.exp(-dt * (len < L.camOff.length() ? 30 : 10)));
+    const V = L.view;
+    V.pos.copy(pivot).add(L.camOff);
     _e.set(pitch, yaw, 0, 'YXZ');
-    cam.quaternion.setFromEuler(_e);
+    V.quat.setFromEuler(_e);
     // campo de visão abre com a velocidade
     const sp = h.alive ? h.vel.length() : 0;
     const f = 72 + Math.min(20, Math.max(0, sp - 25) * 0.3) - h.charge * 8;
-    this.fov += (f - this.fov) * (1 - Math.exp(-dt * 5));
-    if (Math.abs(cam.fov - this.fov) > 0.05) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
-    cam.updateMatrixWorld();
+    L.fov += (f - L.fov) * (1 - Math.exp(-dt * 5));
+    V.fov = L.fov;
     // o que está sob a mira
-    if (this.me && this.me.alive) {
-      const o = cam.position;
+    const me = L.h;
+    if (me.alive) {
+      const o = V.pos;
       const wh = raycast(this.g.world, o.x, o.y, o.z, fwd.x, fwd.y, fwd.z, 500);
       let t = wh ? wh.t : 500;
-      for (const e of this.me.enemies()) { const bh = e.body.rayHit(o.x, o.y, o.z, fwd.x, fwd.y, fwd.z, t); if (bh) t = bh.t; }
+      for (const e of me.enemies()) { const bh = e.body.rayHit(o.x, o.y, o.z, fwd.x, fwd.y, fwd.z, t); if (bh) t = bh.t; }
       // nada perto do próprio corpo
-      t = Math.max(t, this.camOff.length() + 2 * sc);
-      (this.me.aimAt ??= new THREE.Vector3()).copy(o).addScaledVector(fwd, t);
+      t = Math.max(t, L.camOff.length() + 2 * sc);
+      (me.aimAt ??= new THREE.Vector3()).copy(o).addScaledVector(fwd, t);
     }
   }
 
@@ -523,16 +619,32 @@ export class Duel implements Arena {
 
   private buildBars() {
     const teams = this.cfg.mode === 'teams';
+    // no livre só aparecem os jogadores
     this.hud.bars.innerHTML = this.heroes.map((h, i) => {
+      if (this.free && !h.isPlayer) return `<div class="tfb" data-i="${i}" hidden></div>`;
       const col = teams ? TEAM_HUE[h.team] : h.def.color;
-      const lives = '<i></i>'.repeat(Math.max(0, h.lives));
-      return `<div class="tfb${h.isPlayer ? ' me' : ''}${!h.alive && h.lives <= 0 ? ' out' : ''}" data-i="${i}" style="--c:${col}"><b>${esc(h.isPlayer ? 'Você' : h.name)}</b><small>${h.isPlayer ? esc(h.def.name) : ''}</small><span class="vb"><u></u><i></i></span><span class="lv">${lives}</span></div>`;
+      const lives = this.free ? '' : '<i></i>'.repeat(Math.max(0, h.lives));
+      return `<div class="tfb${h.isPlayer ? ' me' : ''}${!h.alive && h.lives <= 0 ? ' out' : ''}" data-i="${i}" style="--c:${col}"><b>${esc(this.label(h))}</b><small>${h.isPlayer ? esc(h.def.name) : ''}</small><span class="vb"><u></u><i></i></span><span class="lv">${lives}</span></div>`;
     }).join('');
   }
-  private buildAbil() {
-    const d = this.me!.def;
-    const s = (key: string, a: { name: string }, id: string) => `<div class="ta" data-a="${id}"><kbd>${key}</kbd><b>${esc(a.name)}</b><i></i></div>`;
-    this.hud.abil.innerHTML = `<div class="ta"><kbd>Clique</kbd><b>Soco · segure para carregar</b></div>${s('Direito', d.power, 'p')}${s('Q', d.special, 's')}${s('Shift', d.dash, 'd')}${d.fly ? '<div class="ta"><kbd>F</kbd><b>Voar / pousar</b></div>' : ''}`;
+  /** Teclas (ou botões) das habilidades de cada jogador. */
+  keyNames: (i: number) => { punch: string; power: string; special: string; dash: string; fly: string; swap: string } = () =>
+    ({ punch: 'Clique', power: 'Direito', special: 'Q', dash: 'Shift', fly: 'F', swap: 'Tab' });
+  buildAbil() {
+    const s = (key: string, a: { name: string }, id: string) => `<div class="ta" data-a="${id}"><kbd>${esc(key)}</kbd><b>${esc(a.name)}</b><i></i></div>`;
+    const html = (L: Local) => {
+      const d = L.h.def, K = this.keyNames(L.i);
+      return `<div class="ta"><kbd>${esc(K.punch)}</kbd><b>Soco · segure para carregar</b></div>${s(K.power, d.power, 'p')}${s(K.special, d.special, 's')}${s(K.dash, d.dash, 'd')}${d.fly ? `<div class="ta"><kbd>${esc(K.fly)}</kbd><b>Voar / pousar</b></div>` : ''}${this.free && !this.net ? `<div class="ta"><kbd>${esc(K.swap)}</kbd><b>Trocar de herói</b></div>` : ''}`;
+    };
+    // só mexe no que mudou (trocar entre teclado e controle chama isto várias vezes)
+    const put = (e: HTMLElement, h: string) => { if (e.dataset.h !== h) { e.innerHTML = h; e.dataset.h = h; } };
+    if (this.split) {
+      put(this.hud.abil, '');
+      this.locals.forEach((L, i) => put(this.hud.loc[i], `<p style="--c:${L.h.def.color}"><b>${esc(L.h.name)}</b> ${esc(L.h.def.name)}</p>${html(L)}`));
+    } else {
+      put(this.hud.abil, this.locals[0] ? html(this.locals[0]) : '');
+      for (const e of this.hud.loc) put(e, '');
+    }
     this.hud.hint.textContent = '';
   }
   private hudUpdate(dt: number) {
@@ -548,7 +660,7 @@ export class Duel implements Arena {
       this.hudT = 0.05;
       const els = this.hud.bars.querySelectorAll<HTMLElement>('.tfb');
       this.heroes.forEach((h, i) => {
-        const el = els[i]; if (!el) return;
+        const el = els[i]; if (!el || el.hidden) return;
         const k = Math.max(0, h.vigor) / h.maxVigor;
         (el.querySelector('.vb i') as HTMLElement).style.transform = `scaleX(${k.toFixed(3)})`;
         const gh = el.querySelector('.vb u') as HTMLElement;
@@ -558,22 +670,26 @@ export class Duel implements Arena {
         el.classList.toggle('dead', !h.alive);
         el.classList.toggle('low', h.alive && k < 0.3);
       });
-      // recargas
-      const me = this.me!;
-      const cd = (id: string, left: number, max: number) => {
-        const e = this.hud.abil.querySelector<HTMLElement>(`[data-a="${id}"] i`);
-        if (e) e.style.transform = `scaleY(${max > 0 ? Math.max(0, Math.min(1, left / max)).toFixed(3) : 0})`;
-      };
-      if (me.def.id === 'aurora') cd('p', 1 - me.energy, 1); else cd('p', me.cdPower, me.def.power.cd);
-      cd('s', me.cdSpecial, me.def.special.cd);
-      cd('d', me.cdDash, me.def.dash.cd);
-      this.hud.cross.classList.toggle('charge', me.charge > 0.05);
-      this.hud.cross.style.setProperty('--k', me.charge.toFixed(2));
+      // recargas e mira de cada jogador
+      this.locals.forEach((L, i) => {
+        const me = L.h, box = this.split ? this.hud.loc[i] : this.hud.abil;
+        const cd = (id: string, left: number, max: number) => {
+          const e = box.querySelector<HTMLElement>(`[data-a="${id}"] i`);
+          if (e) e.style.transform = `scaleY(${max > 0 ? Math.max(0, Math.min(1, left / max)).toFixed(3) : 0})`;
+        };
+        if (me.def.id === 'aurora') cd('p', 1 - me.energy, 1); else cd('p', me.cdPower, me.def.power.cd);
+        cd('s', me.cdSpecial, me.def.special.cd);
+        cd('d', me.cdDash, me.def.dash.cd);
+        const cr = i ? this.hud.cross2 : this.hud.cross;
+        cr.classList.toggle('charge', me.charge > 0.05);
+        cr.style.setProperty('--k', me.charge.toFixed(2));
+      });
+      if (this.free) this.hud.count.innerHTML = `<b>${this.g.stats.destroyed.toLocaleString('pt-BR')}</b> pedaços no chão`;
     }
-    // nomes em cima dos outros heróis
+    // nomes em cima dos outros heróis (na tela dividida não: cada metade tem a sua câmera)
     const W = innerWidth, H = innerHeight;
     for (const h of this.heroes) {
-      if (h.isPlayer) continue;
+      if (h.isPlayer && !this.split) continue;
       let el = this.tagEls.get(h);
       if (!el) {
         el = document.createElement('div'); el.className = 'ttag';
@@ -581,6 +697,7 @@ export class Duel implements Arena {
         el.innerHTML = `<b>${esc(h.name)}</b><span><i></i></span>`;
         this.hud.tags.appendChild(el); this.tagEls.set(h, el);
       }
+      if (this.split) { el.hidden = true; continue; }
       const p = _v.set(h.pos.x, h.top + 1.2 * h.sc, h.pos.z).project(cam);
       const vis = h.alive && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1;
       el.hidden = !vis;
@@ -593,26 +710,30 @@ export class Duel implements Arena {
   }
 
   private checkEnd() {
-    if (this.over) return;
+    if (this.over || this.free) return;
     const live = new Set<number>();
     for (const h of this.heroes) if (h.alive || h.lives > 0) live.add(h.team);
-    const meOut = this.me && !this.me.alive && this.me.lives <= 0;
+    const out = (h: Hero) => !h.alive && h.lives <= 0;
+    const meOut = this.locals.length > 0 && this.locals.every((L) => out(L.h));
     // online: espera todo mundo chegar, e quem cai fica assistindo até o fim
     if (this.net && this.heroes.length < this.net.expected && this.time < 25) return;
     if (live.size > 1 && !(meOut && this.cfg.mode === 'ffa' && !this.net)) return;
     this.over = true; this.hud.root.classList.add('over');
     const win = live.size === 1 ? [...live][0] : -1;
-    const won = !meOut && win === this.me?.team;
-    const title = won ? 'Vitória' : 'Derrota';
-    const rows = [...this.heroes].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((h) => `<tr class="${h.isPlayer ? 'me' : ''}"><td>${esc(h.isPlayer ? `Você · ${h.def.name}` : h.name)}</td><td>${h.kills}</td><td>${h.deaths}</td></tr>`).join('');
+    const winner = this.locals.find((L) => L.h.team === win && !(this.split && this.cfg.mode === 'ffa' && out(L.h)));
+    const won = !meOut && !!winner;
+    // tela dividida, um contra o outro: diz quem ganhou
+    const title = this.split && this.cfg.mode === 'ffa' ? (winner ? `${winner.h.name} venceu` : 'Os bots venceram') : won ? 'Vitória' : 'Derrota';
+    const rows = [...this.heroes].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((h) => `<tr class="${h.isPlayer ? 'me' : ''}"><td>${esc(h.isPlayer ? `${this.label(h)} · ${h.def.name}` : h.name)}</td><td>${h.kills}</td><td>${h.deaths}</td></tr>`).join('');
     setTimeout(() => {
       const e = this.hud.end;
-      e.innerHTML = `<h2>${title}</h2><p>${this.g.stats.destroyed.toLocaleString('pt-BR')} pedaços da cidade no chão</p><table><thead><tr><th>Herói</th><th>nocautes</th><th>quedas</th></tr></thead>${rows}</table><div class="row"><button class="mb primary" data-a="again">${this.net ? 'Voltar à sala' : 'Lutar de novo'}</button><button class="mb ghost" data-a="menu">Menu</button></div>`;
+      e.innerHTML = `<h2>${esc(title)}</h2><p>${this.g.stats.destroyed.toLocaleString('pt-BR')} pedaços da cidade no chão</p><table><thead><tr><th>Herói</th><th>nocautes</th><th>quedas</th></tr></thead>${rows}</table><div class="row"><button class="mb primary" data-a="again">${this.net ? 'Voltar à sala' : 'Lutar de novo'}</button><button class="mb ghost" data-a="menu">Menu</button></div>`;
       e.hidden = false;
       this.releaseAll();
       this.ctl.unlock();
       e.querySelector('[data-a=again]')!.addEventListener('click', (ev) => { ev.stopPropagation(); this.onAgain?.(); });
       e.querySelector('[data-a=menu]')!.addEventListener('click', (ev) => { ev.stopPropagation(); this.onLeave?.(); });
+      (e.querySelector('[data-a=again]') as HTMLElement).focus({ preventScroll: true });
     }, 1800);
     this.big(title, won ? 'A cidade não aguentou' : '', 2);
   }
@@ -628,6 +749,8 @@ export class Duel implements Arena {
     this.g.duel = false;
     this.hud.root.hidden = true; this.hud.end.hidden = true;
     this.hud.tags.innerHTML = '';
+    this.hud.root.classList.remove('split', 'free');
+    for (const e of [...this.hud.loc, this.hud.abil]) { e.innerHTML = ''; e.dataset.h = ''; }
     const cam = this.g.render.camera;
     cam.near = 0.3; cam.far = 4000; cam.fov = 70; cam.updateProjectionMatrix();
     void UP; void _q;

@@ -1,5 +1,6 @@
 // Uma partida de combate (ou o combate de fundo do menu, sem jogador):
 // liga Combat + bots + jogador, cuida dos controles e do HUD quase invisível.
+import { pads, btnName, BTN } from '../pad';
 import * as THREE from 'three';
 import type { Game } from '../game';
 import type { Controls } from '../controls';
@@ -193,7 +194,7 @@ export class Match {
   private deathMsg(a: string, b: string) {
     const d = this.hud.death;
     d.classList.remove('ready');
-    d.innerHTML = a ? `<b>${esc(a)}</b><span>${esc(b)}</span><small>Clique para voltar</small>` : '';
+    d.innerHTML = a ? `<b>${esc(a)}</b><span>${esc(b)}</span><small>${pads.active ? `Aperte ${btnName(BTN.A)} para voltar` : 'Clique para voltar'}</small>` : '';
   }
 
   private renderInspect() {

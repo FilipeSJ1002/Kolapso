@@ -158,12 +158,15 @@ export class Player implements PlayerLike {
       this.ctl.pitch = clamp(this.ctl.pitch, -1.45, 1.45);
       s.yaw = this.ctl.yaw; s.pitch = this.ctl.pitch;
     }
-    const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    const r = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    let r = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    // controle: o analógico manda (inclinar pouco anda devagar)
+    const pm = this.ctl.padMove;
+    if (!f && !r && (pm.x || pm.y)) { f = -pm.y; r = pm.x; }
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
     const free = !tp && !busy;
     I.mx = free ? -sy * f + cy * r : 0; I.mz = free ? -cy * f - sy * r : 0;
-    I.sprint = (k.has('ShiftLeft') || k.has('ShiftRight')) && f > 0 && this.stamina > 0.08;
+    I.sprint = (k.has('ShiftLeft') || k.has('ShiftRight')) && f > 0.3 && this.stamina > 0.08;
     I.jump = free && k.has('Space');
     if (this.edge.has('KeyC')) this.crouchT = !this.crouchT;
     if (I.sprint && f > 0) this.crouchT = false;

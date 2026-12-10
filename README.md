@@ -6,9 +6,13 @@ Jogo de voxels no navegador em que tudo quebra: prédios desabam andar por andar
 
 ## Modos
 
-- **Titãs**: super-heróis brigando no meio da cidade. Cada soco derruba um prédio. Contra bots ou online com amigos.
+- **Titãs**: super-heróis brigando no meio da cidade. Cada soco derruba um prédio. Contra bots, online com amigos, em tela dividida no mesmo computador ou no modo **Livre**, só destruindo.
 - **Combate**: tiro em primeira pessoa numa cidade em ruínas, à noite. Não há barra de vida: o corpo avisa. Contra bots ou online.
 - **Destruição**: mapas de cubinhos (ilha, floresta, cidade grande, ponte, Londres, Paris) para destruir com marreta, bombas, canhão, fogo, tornado, terremoto e tsunami.
+
+## Controle
+
+Dá para jogar tudo com controle (Xbox, PlayStation e parecidos): é só ligar e apertar um botão. Os menus andam pelo direcional, e a ajuda (**Opções › Controles**) mostra os botões de cada modo. A **tela dividida** dos Titãs usa um controle para o jogador 2; com dois controles, cada um usa o seu.
 
 ## Online
 
