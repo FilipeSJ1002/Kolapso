@@ -38,6 +38,7 @@ export interface Arena {
   /** todo dano passa por aqui (no online, cada um é dono da própria vida) */
   hit(v: Hero, by: Hero | null, dmg: number, dir: THREE.Vector3, kb: number, kind: number, at: THREE.Vector3, how: string): void;
   shake(k: number, x: number, y: number, z: number): void;
+  impact(k: number, x: number, y: number, z: number): void;
   dist(x: number, y: number, z: number): number;
   /** título grande na tela (fases do chefe) */
   announce?(a: string, b: string): void;
@@ -480,6 +481,7 @@ export class Hero {
     const dd = this.a.dist(x, y, z);
     g.sfx.quakeBoom(Math.min(1.2, lv / 60 * (0.6 + sc * 0.1)), dd);
     this.a.shake(Math.min(0.9, lv / 90 * (0.5 + sc * 0.15)), x, y, z);
+    if (lv > 40) this.a.impact(Math.min(1.6, lv / 70 * (0.6 + sc * 0.12)), x, y, z);
     g.critters.blast(x, y, z, r * 2, lv * 0.5);
     this.pos.y -= 0.01;
     if (this.launched) this.hurtWall(res.count);
@@ -646,7 +648,7 @@ export class Hero {
       const dmg = [7, 13, 22 + 38 * ch][kind] * this.might;
       const kb = Math.min(160, [8, 36, 50 + 85 * ch][kind] * this.might / Math.sqrt(hit.mass));
       this.a.hit(hit, this, dmg, dir, kb, kind, hp, 'soco');
-      this.a.hitStop([0.05, 0.09, 0.14][kind]);
+      this.a.impact([0.35, 0.8, 1.2 + ch * 0.9][kind] * Math.min(1.5, 0.75 + this.might * 0.25), hp.x, hp.y, hp.z);
       // faíscas e tremida no impacto
       g.fx.sparks(hp.x, hp.y, hp.z, 6 + kind * 8, -ad.x, -ad.y, -ad.z, 14 + kind * 8, 1);
       this.a.shake(0.06 + kind * 0.1, hp.x, hp.y, hp.z);
@@ -884,7 +886,7 @@ export class Hero {
     const dd = this.a.dist(c.x, c.y, c.z);
     g.sfx.explosion(2.2, dd); g.sfx.cannon();
     this.a.shake(0.7, c.x, c.y, c.z);
-    this.a.hitStop(0.06);
+    this.a.impact(1.3, c.x, c.y, c.z);
   }
 
   private stomp() {
@@ -947,7 +949,7 @@ export class Hero {
     const dd = this.a.dist(x, y, z);
     g.sfx.quakeBoom(1.3, dd); g.sfx.explosion(3, dd);
     this.a.shake(1.2, x, y, z);
-    this.a.hitStop(0.08);
+    this.a.impact(1.8, x, y, z);
   }
 
   private grabRock() {
@@ -1091,6 +1093,7 @@ export class Hero {
       this.a.ring(hp.x, hp.y, hp.z, 6 * Math.max(1, sc * 0.6), 0xffffff, 0.35);
       g.sfx.explosion(2.5, this.a.dist(hp.x, hp.y, hp.z));
       this.a.shake(1.2, hp.x, hp.y, hp.z);
+      this.a.impact(2.2, hp.x, hp.y, hp.z);
       this.a.hitStop(0.45);
     }
     if (F.t >= END) { this.fin = null; this.shield = Math.max(this.shield, 0.3); }
@@ -1266,7 +1269,7 @@ export class Hero {
       this.dashHit.add(e.id);
       const dir = this.dashDir.clone(); dir.y += 0.35; dir.normalize();
       this.a.hit(e, this, corisco ? 15 : 24, dir, corisco ? 46 : Math.min(120, 70 / Math.sqrt(e.mass) * 3), 2, _w.clone(), corisco ? 'rajada' : 'investida');
-      this.a.hitStop(0.06);
+      this.a.impact(1.1, _w.x, _w.y, _w.z);
       this.a.ring(_w.x, _w.y, _w.z, 4, corisco ? 0x9af4ff : 0xfff0d8, 0.3);
     }
     if (corisco) this.a.streak(from, _a.copy(from).addScaledVector(this.dashDir, -spd * dt * 1.4), 0x9af4ff, 0.35);

@@ -69,8 +69,9 @@ class Hud {
   cross2: HTMLElement; count: HTMLElement; loc: HTMLElement[];
   constructor() {
     this.root = document.getElementById('titan') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'titan' }));
-    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tcross c2"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tcount"></div><div class="tbig"></div><div class="tabil"></div><div class="tloc l0"></div><div class="tloc l1"></div><div class="thint"></div><div class="tend" hidden></div><div class="tdlg" hidden></div><div class="tboss" hidden><b></b><span></span><i><u></u></i></div>';
+    this.root.innerHTML = '<div class="tbars"></div><div class="ttags"></div><div class="tcross"><i></i></div><div class="tcross c2"><i></i></div><div class="tmark"></div><ol class="tfeed"></ol><div class="tcount"></div><div class="tbig"></div><div class="tabil"></div><div class="tloc l0"></div><div class="tloc l1"></div><div class="thint"></div><div class="tend" hidden></div><div class="tdlg" hidden></div><div class="tboss" hidden><b></b><span></span><i><u></u></i></div><div class="tflash"></div>';
     const q = (c: string) => this.root.querySelector('.' + c) as HTMLElement;
+
     this.bars = q('tbars'); this.abil = q('tabil'); this.feed = q('tfeed'); this.big = q('tbig'); this.end = q('tend'); this.tags = q('ttags'); this.cross = q('tcross'); this.mark = q('tmark'); this.hint = q('thint'); this.dlg = q('tdlg'); this.boss = q('tboss');
     this.cross2 = q('c2'); this.count = q('tcount'); this.loc = [q('l0'), q('l1')];
     this.root.hidden = true;
@@ -88,6 +89,8 @@ export class Duel implements Arena {
   life: CityLife | null = null;
   private beams = new Map<Hero, THREE.Mesh[]>();
   private stopT = 0;
+  /** soco na câmera (zoom), flash na tela e câmera lenta do nocaute */
+  private kick = 0; private flashK = 0; private koSlow = 0; private flashEl!: HTMLElement;
   over = false; paused = false; time = 0;
   private respawnQ: { h: Hero; t: number }[] = [];
   private hud: Hud;
@@ -111,6 +114,7 @@ export class Duel implements Arena {
   constructor(public g: Game, public ctl: Controls, public cfg: DuelCfg, net: NetLink | null = null) {
     hud ??= new Hud();
     this.hud = hud;
+    this.flashEl = hud.root.querySelector(".tflash") as HTMLElement;
     this.gibs = new Gibs(g);
     this.sky = new Lightning(g);
     g.duel = true;
@@ -263,6 +267,27 @@ export class Duel implements Arena {
     const r = this.g.render;
     r.shake = Math.max(r.shake, k * Math.max(0, 1 - d / 220) * 2.2);
   }
+  /** Impacto de verdade: congela, dá um soco na lente, pisca a tela e levanta uma onda de poeira. k ~ 0.3 (leve) .. 2 (brutal). */
+  impact(k: number, x: number, y: number, z: number) {
+    const d = this.dist(x, y, z), near = Math.max(0, 1 - d / 160);
+    if (near <= 0) return;
+    const kk = k * near;
+    this.kick = Math.min(2.2, Math.max(this.kick, kk));
+    if (kk > 0.6) this.flashK = Math.min(0.5, Math.max(this.flashK, (kk - 0.4) * 0.3));
+    this.hitStop(Math.min(0.3, 0.03 + k * 0.1));
+    if (k >= 0.8) {
+      const fx = this.g.fx, n = Math.round(6 + k * 6), R = 1.5 + k * 1.5;
+      let gy = y; const w = this.g.world;
+      for (let i = 0; i < 6 && gy > 1 && !w.solid(Math.floor(x), Math.floor(gy) - 1, Math.floor(z)); i++) gy -= 1;
+      const ground = y - gy < 6;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random() * 0.3, sp = 18 + k * 14;
+        const cy = ground ? gy + 0.4 : y;
+        fx.cloud(x + Math.cos(a) * R, cy, z + Math.sin(a) * R, Math.cos(a) * sp, ground ? 1.5 : Math.random() * 6 - 3, Math.sin(a) * sp, 2.2 + k * 1.2, 0.7 + k * 0.3, 0.62, 0.58, 0.52, 0.42, 3);
+      }
+      this.ring(x, ground ? gy + 0.3 : y, z, 3 + k * 4, 0xfff0d8, 0.3 + k * 0.08);
+    }
+  }
   ring(x: number, y: number, z: number, r: number, color: number, life = 0.4) {
     const m = new THREE.Mesh(ringGeo, addMat(color, 0.35));
     m.position.set(x, y, z); m.scale.setScalar(r * 0.2); m.renderOrder = 6;
@@ -361,7 +386,7 @@ export class Duel implements Arena {
         r.hit.add(e.id);
         const dir = car.vel.clone().normalize(); dir.y += 0.25; dir.normalize();
         this.hit(e, r.owner, 24 + s * 0.2, dir, Math.min(120, s * 0.8 / Math.sqrt(e.mass) + 18), 2, _w.clone(), 'carro');
-        this.hitStop(0.08); this.shake(0.4, _w.x, _w.y, _w.z);
+        this.impact(1.2, _w.x, _w.y, _w.z); this.shake(0.4, _w.x, _w.y, _w.z);
         g.sfx.hit(2, 1.2, this.dist(_w.x, _w.y, _w.z));
         car.vel.multiplyScalar(0.55);
       }
@@ -437,7 +462,9 @@ export class Duel implements Arena {
     else if (v.isPlayer) this.big(this.split ? `${v.name} caiu` : 'Nocaute', v.lives > 0 ? `${v.lives} ${v.lives === 1 ? 'vida' : 'vidas'} · voltando…` : 'Sem vidas', 3);
     else if (by?.isPlayer) this.big('Nocaute!', v.name, 1.6);
     this.g.sfx.explosion(1.5, this.dist(v.pos.x, v.pos.y, v.pos.z));
-    this.hitStop(0.18);
+    this.hitStop(0.22);
+    this.impact(2, v.chest.x, v.chest.y, v.chest.z);
+    if (!this.net) this.koSlow = 1.1;
     if (v.lives > 0 && !v.remote) this.respawnQ.push({ h: v, t: this.free ? 2.5 : 4.5 });
     this.buildBars();
     this.checkEnd();
@@ -518,8 +545,14 @@ export class Duel implements Arena {
       else { const I = L.h.in; I.mx = I.mz = 0; I.up = I.down = I.boost = I.punch = I.power = I.jump = I.special = I.dash = I.fly = false; }
     }
     // congela o instante do golpe
+    this.kick *= Math.exp(-dt * 9);
+    this.flashK *= Math.exp(-dt * 14);
+    this.flashEl.style.opacity = this.flashK > 0.01 ? this.flashK.toFixed(3) : '0';
     if (this.stopT > 0) { this.stopT -= dt; this.camera(dt); this.updateFx(dt * 0.15); this.hudUpdate(dt); return; }
-    const sdt = Math.min(dt, 1 / 30) * g.timeScale;
+    // nocaute: o mundo desacelera e volta aos poucos
+    if (this.koSlow > 0) this.koSlow -= dt;
+    const slow = this.koSlow > 0 ? 0.25 + 0.75 * Math.max(0, 1 - this.koSlow / 1.1) ** 2 : 1;
+    const sdt = Math.min(dt, 1 / 30) * g.timeScale * slow;
     for (const [h, b] of this.brains) b.update(sdt);
     if (net) for (const h of this.heroes) if (h.remote) net.drive(h);
     for (const h of this.heroes) h.update(sdt);
@@ -611,7 +644,7 @@ export class Duel implements Arena {
         if (_w.distanceTo(b.pos) > (b.radius ?? 3) + e.rad) continue;
         const dir = b.vel.clone().normalize(); dir.y += 0.3; dir.normalize();
         this.hit(e, r.owner, 26 + s * 0.12, dir, Math.min(110, s * 0.9 / Math.sqrt(e.mass) + 12), 2, _w.clone(), 'pedra');
-        this.hitStop(0.08);
+        this.impact(1.1, _w.x, _w.y, _w.z);
         b.vel.multiplyScalar(0.4);
         r.t = 99;
         break;
@@ -770,7 +803,8 @@ export class Duel implements Arena {
     const sp = h.alive ? h.vel.length() : 0;
     const f = 72 + Math.min(20, Math.max(0, sp - 25) * 0.3) - h.charge * 8;
     L.fov += (f - L.fov) * (1 - Math.exp(-dt * 5));
-    V.fov = L.fov;
+    // soco na lente: fecha o campo de visão por um instante
+    V.fov = L.fov - this.kick * 7;
     // o que está sob a mira
     const me = L.h;
     if (me.alive) {

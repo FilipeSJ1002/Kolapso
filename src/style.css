@@ -526,6 +526,7 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 /* chefe: barra no topo */
 #titan .tboss { position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%); width: min(560px, 60vw); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 12px; pointer-events: none; }
 #titan .tboss[hidden] { display: none; }
+#titan .tflash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 50%, rgba(255,245,225,0) 30%, rgba(255,232,200,.55) 75%, rgba(255,210,170,.9) 100%); mix-blend-mode: screen; z-index: 3; }
 #titan .tboss b { font: 800 22px/1 var(--display); letter-spacing: .16em; text-transform: uppercase; color: #ff5a3a; text-shadow: 0 0 18px rgba(255, 60, 30, .6); }
 #titan .tboss span { justify-self: end; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; opacity: .75; }
 #titan .tboss i { grid-column: 1 / -1; height: 8px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 90, 60, .35); border-radius: 2px; overflow: hidden; }
