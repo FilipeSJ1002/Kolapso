@@ -8,6 +8,7 @@ import { P_KEEP } from './debris';
 import type { Game } from './game';
 import type { Controls } from './controls';
 import { Truck } from './truck';
+import { Drive, DRIVE_KINDS, KIND_NAME } from './drive';
 import { Lightning, BlackHole } from './forces';
 import { Tornado, Quake, Tsunami } from './nature';
 
@@ -24,6 +25,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'wreck', name: 'Bola de demolição', hint: 'Clique para arremessar · segure para arrastar pela mira · botão direito solta a bola', size: 3.5, min: 2, max: 6, step: 0.5, unit: '' },
   { id: 'fire', name: 'Fogo', hint: 'Segure para pôr fogo (madeira, folhas, feno) · botão direito joga água', size: 2.5, min: 1.5, max: 5, step: 0.5, unit: '' },
   { id: 'truck', name: 'Caminhãozinho', hint: 'Clique no chão para dirigir · Espaço pula · Shift turbo · direito sai', size: 1, min: 0.75, max: 2, step: 0.25, unit: '' },
+  { id: 'car', name: 'Dirigir', hint: 'Clique num carro para entrar (ou no chão para trazer um) · W/S acelera e freia · A/D vira · Espaço freio de mão · R desvira · H buzina · F ou direito sai · direito fora do carro troca o modelo', size: 1, min: 1, max: 1, step: 0, unit: '' },
   { id: 'bolt', name: 'Raio', hint: 'Cai no ponto mais alto perto da mira · segure para repetir · botão direito: tempestade', size: 4, min: 2.5, max: 8, step: 0.5, unit: '' },
   { id: 'hole', name: 'Buraco negro', hint: 'Engole tudo em volta e some num estalo · clique de novo ou botão direito: colapsar', size: 6, min: 3, max: 10, step: 0.5, unit: '' },
   { id: 'tornado', name: 'Tornado', hint: 'Clique no chão: o funil desce e anda sozinho · segure para guiar · botão direito: dissipar', size: 7, min: 4, max: 12, step: 1, unit: '' },
@@ -77,6 +79,10 @@ export class Tools {
   wk = { on: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), anchor: new THREE.Vector3(), prevAnchor: new THREE.Vector3(), respawn: 0, grow: 1, hitCd: 0, clankT: 0, wet: false, contact: 0, extra: 0, hold: 0, smash: 0 };
   wreckBall: THREE.Mesh; chain: THREE.InstancedMesh; hook: THREE.Mesh;
   truck: Truck;
+  drive: Drive;
+  onMsg?: (s: string) => void;
+  /** modelo de carro que aparece ao clicar no chão */
+  carKind = 0;
   sky: Lightning; hole: BlackHole;
   twister: Tornado;
   quake: Quake;
@@ -119,6 +125,7 @@ export class Tools {
     this.hook.visible = false;
     g.render.scene.add(this.wreckBall, this.chain, this.hook);
     this.truck = new Truck(g, ctl);
+    this.drive = new Drive(g, ctl);
     this.sky = new Lightning(g);
     this.hole = new BlackHole(g);
     this.twister = new Tornado(g);
@@ -222,6 +229,7 @@ export class Tools {
     if (i === this.cur) return;
     this.release();
     this.truck.exit();
+    this.drive.exit();
     this.cur = (i + TOOLS.length) % TOOLS.length;
     this.onChange?.();
   }
@@ -276,6 +284,7 @@ export class Tools {
     else if (id === 'wreck') this.wreckKick(58);
     else if (id === 'fire') this.flame(1 / 60);
     else if (id === 'truck') this.truckUse();
+    else if (id === 'car') this.carUse();
     else if (id === 'bolt') this.bolt();
     else if (id === 'hole') this.blackHole();
     else if (id === 'tornado') this.tornadoAt();
@@ -292,6 +301,7 @@ export class Tools {
     else if (id === 'wreck') this.wreckDrop();
     else if (id === 'fire') this.splashWater();
     else if (id === 'truck') this.truck.exit();
+    else if (id === 'car') { if (this.drive.driving) this.drive.exit(); else { this.carKind = (this.carKind + 1) % DRIVE_KINDS.length; this.onMsg?.(`Próximo carro: ${KIND_NAME[DRIVE_KINDS[this.carKind]]}`); } }
     else if (id === 'bolt') this.storm();
     else if (id === 'hole') this.hole.collapse();
     else if (id === 'tornado') this.twister.dissipate();
@@ -355,6 +365,22 @@ export class Tools {
     if (hit) _p.set(hit.px + hit.nx * s * 0.8, hit.py + hit.ny * s * 0.8 + s * 0.35, hit.pz + hit.nz * s * 0.8);
     else _p.copy(_o).addScaledVector(_d, 70);
     h.spawn(_p.x, _p.y, _p.z, s);
+  }
+
+  /** Dirigir: clique num carro entra nele; no chão, traz um carro novo (o modelo troca no botão direito). */
+  private carUse() {
+    const D = this.drive, g = this.g;
+    if (D.driving) { g.sfx.honk(); return; }
+    this.ctl.aim(_o, _d);
+    const hc = g.vehicles.raycast(_o.x, _o.y, _o.z, _d.x, _d.y, _d.z, 220);
+    if (hc && hc.car.m.wheels.length && !hc.car.m.prop) { D.enter(hc.car); return; }
+    const hit = this.pick(220, false);
+    if (!hit) return;
+    const x = hit.px + hit.nx * 3, z = hit.pz + hit.nz * 3;
+    const paints = [0xc2272d, 0x1f5fbf, 0xf2f2f2, 0x16181c, 0xe0b020, 0x2f8f4f, 0x8a8f98, 0xe2672a];
+    const kind = DRIVE_KINDS[this.carKind];
+    const car = g.vehicles.spawn({ kind, x, z, yaw: this.ctl.yaw + Math.PI / 2, paint: kind === 'taxi' || kind === 'police' || kind === 'cab' ? undefined : paints[(Math.random() * paints.length) | 0] });
+    if (car) { g.fx.poof(car.pos.x, car.pos.y + 1, car.pos.z); D.enter(car); }
   }
 
   /** Caminhãozinho: clique no chão chama (e entra); dirigindo, o clique buzina. */
@@ -618,9 +644,10 @@ export class Tools {
     const ts = this.sizes[TRUCK];
     this.truck.scale += (ts - this.truck.scale) * Math.min(1, dt * 4);
     this.truck.update(sdt);
+    this.drive.update(sdt);
   }
 
-  get busy() { return this.projs.length > 0 || (this.wk.on && this.wk.vel.lengthSq() > 0.02) || this.truck.busy || this.sky.busy || this.hole.on || this.twister.on || this.quake.on || this.tsunami.on; }
+  get busy() { return this.projs.length > 0 || (this.wk.on && this.wk.vel.lengthSq() > 0.02) || this.truck.busy || this.drive.busy || this.sky.busy || this.hole.on || this.twister.on || this.quake.on || this.tsunami.on; }
 
   // ---------- bola de demolição ----------
   get wreckLen() { return 13 + this.size * 1.6; }

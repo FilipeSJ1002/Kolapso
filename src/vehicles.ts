@@ -38,6 +38,18 @@ export interface Car {
   holes: number;
   /** faróis (pontos do modelo, em unidades do mundo a partir do canto da grade), frente (+1/-1 em x) e giroflex */
   lamps?: { heads: THREE.Vector3[]; fwd: number; beacon: THREE.Vector3 | null };
+  /** alguém dirigindo: forças das rodas a cada passo da física (e nunca dorme) */
+  drive?: DriveHook;
+}
+
+export interface DriveHook {
+  step(h: number): void;
+  /** pontos de contato do corpo (sem os das rodas e da parte de baixo: quem segura o carro é a suspensão) */
+  keep(x: number, y: number, z: number): boolean;
+  /** pancada forte em (X,Y,Z) com velocidade v contra a normal n */
+  crash(v: number, X: number, Y: number, Z: number, n: THREE.Vector3): void;
+  /** raspando no chão/parede (velocidade tangencial) */
+  scrape(vt: number, X: number, Y: number, Z: number): void;
 }
 
 const _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _r = new THREE.Vector3();
@@ -91,7 +103,7 @@ export class Vehicles {
   }
 
   /** Onde ficam os faróis e o giroflex no modelo (refeito quando a malha muda: farol quebrado apaga). */
-  private lampsOf(car: Car) {
+  lampsOf(car: Car) {
     if (car.lamps) return car.lamps;
     const m = car.m, { nx, ny, nz, vox } = m;
     const acc = [new THREE.Vector3(), new THREE.Vector3()], n = [0, 0];
@@ -279,7 +291,11 @@ export class Vehicles {
       if (!vox[Math.floor(wh.x) + nx * (zi + nz * yb)] && !vox[Math.floor(wh.x) + nx * (zi + nz * (yb + 1))]) continue;
       pts.push((wh.x - cx) * VS, (0 - cy) * VS, (zi + .5 - cz) * VS);
     }
-    car.pts = Float32Array.from(pts);
+    if (car.drive) {
+      const keep: number[] = [];
+      for (let k = 0; k < pts.length; k += 3) if (car.drive.keep(pts[k] / VS + cx, pts[k + 1] / VS + cy, pts[k + 2] / VS + cz)) keep.push(pts[k], pts[k + 1], pts[k + 2]);
+      car.pts = Float32Array.from(keep);
+    } else car.pts = Float32Array.from(pts);
   }
 
   // ------------------------------------------------------------------ fantasmas no mundo
@@ -374,7 +390,7 @@ export class Vehicles {
     return out.set(lx - car.com.x, ly - car.com.y, lz - car.com.z).applyQuaternion(car.quat).add(car.pos);
   }
 
-  private own(car: Car) {
+  own(car: Car) {
     if (!car.shared) return;
     car.m = cloneModel(car.m);
     car.shared = false;
@@ -444,7 +460,7 @@ export class Vehicles {
   }
 
   /** Amassado: a lataria em volta do golpe afunda para dentro do carro; vidro ali estoura. */
-  private dent(car: Car, c: THREE.Vector3, R: number, depth: number): [number, number] {
+  dent(car: Car, c: THREE.Vector3, R: number, depth: number): [number, number] {
     const { nx, ny, nz, vox, shade, pal } = car.m;
     // para dentro: na direção do centro de massa
     const inx = car.com.x / VS - c.x, iny = car.com.y / VS - c.y, inz = car.com.z / VS - c.z;
@@ -483,7 +499,7 @@ export class Vehicles {
   }
 
   /** Rombo: tira os voxels até rv; queima até rc; vidro estoura até rg. */
-  private cut(car: Car, c: THREE.Vector3, rv: number, rc: number, rg: number, speed: number, cx: number, cy: number, cz: number, pd = 1, size = 0): [number, number] {
+  cut(car: Car, c: THREE.Vector3, rv: number, rc: number, rg: number, speed: number, cx: number, cy: number, cz: number, pd = 1, size = 0): [number, number] {
     const { nx, ny, nz, vox, shade, pal } = car.m;
     const R = Math.max(rv, rc, rg) + 1;
     const x0 = Math.max(0, Math.floor(c.x - R)), x1 = Math.min(nx - 1, Math.ceil(c.x + R));
@@ -542,7 +558,7 @@ export class Vehicles {
   }
 
   /** Impulso J (mundo) aplicado no ponto r (relativo ao centro de massa, no mundo). */
-  private impulse(car: Car, r: THREE.Vector3, J: THREE.Vector3) {
+  impulse(car: Car, r: THREE.Vector3, J: THREE.Vector3) {
     car.vel.addScaledVector(J, 1 / car.mass);
     _t.crossVectors(r, J);
     this.invI(car, _t, _t);
@@ -552,7 +568,7 @@ export class Vehicles {
   }
 
   /** I⁻¹ no mundo aplicado a v. */
-  private invI(car: Car, v: THREE.Vector3, out: THREE.Vector3) {
+  invI(car: Car, v: THREE.Vector3, out: THREE.Vector3) {
     _qi.copy(car.quat).invert();
     out.copy(v).applyQuaternion(_qi);
     out.set(out.x * car.invI.x, out.y * car.invI.y, out.z * car.invI.z);
@@ -562,7 +578,7 @@ export class Vehicles {
   /** Herói levantou o carro: acorda e sai da grade. */
   grab(car: Car) { this.wake(car); }
 
-  private wake(car: Car) {
+  wake(car: Car) {
     if (car.awake || car.dead) return;
     car.awake = true; car.still = 0; car.air = 0;
     this.removeProxies(car);
@@ -831,7 +847,7 @@ export class Vehicles {
     }
   }
 
-  private kill(car: Car) {
+  kill(car: Car) {
     if (car.dead) return;
     this.removeProxies(car);
     car.dead = true;
@@ -963,6 +979,7 @@ export class Vehicles {
         car.vel.y -= GRAVITY * h;
         car.vel.multiplyScalar(1 - 0.02 * h);
       }
+      car.drive?.step(h);
       car.pos.addScaledVector(car.vel, h);
       const a = car.ang.length();
       if (a > 1e-6) { _q.setFromAxisAngle(_v.copy(car.ang).divideScalar(a), a * h); car.quat.premultiply(_q).normalize(); }
@@ -971,9 +988,9 @@ export class Vehicles {
     if (touched) {
       car.air = 0;
       if (car.vel.lengthSq() < 0.5 && car.ang.lengthSq() < 0.25) car.still += dt; else car.still = 0;
-      if (car.still > 0.45) this.sleep(car);
+      if (car.still > 0.45 && !car.drive) this.sleep(car);
     } else car.air += dt;
-    if (car.pos.y < -30 || car.air > 12) this.kill(car);
+    if (car.pos.y < -30 || (car.air > 12 && !car.drive)) this.kill(car);
   }
 
   /** Pontos de contato contra o mundo: impulso normal com atrito, e empurra para fora. */
@@ -996,6 +1013,8 @@ export class Vehicles {
       test(0, 0, 1, cz + 1 - Z); test(0, 0, -1, Z - cz);
       test(0, -1, 0, Y - cy);
       if (depth > 1e8) { let u = 1; while (u < 4 && w.solid(cx, cy + u, cz)) u++; depth = cy + u - Y; _n.set(0, 1, 0); }
+      // carro dirigido: degrau baixo (só esta camada, com ar em cima) é subida, não parede
+      else if (car.drive && _n.y === 0 && cy + 1 - Y < 1.05 && !w.solid(cx, cy + 1, cz)) { depth = cy + 1 - Y; _n.set(0, 1, 0); }
       any = true;
       // velocidade no ponto
       _v.crossVectors(car.ang, _r).add(car.vel);
@@ -1019,6 +1038,7 @@ export class Vehicles {
           const jt = Math.min(vt / kT, 0.7 * j);
           car.vel.addScaledVector(_v, -jt / car.mass);
           car.ang.addScaledVector(_a, -jt);
+          if (car.drive && vt > 5) car.drive.scrape(vt, X, Y, Z);
         }
         // pancada forte: amassa e faz barulho
         if (-vn > 7 && car.impactT <= 0) {
@@ -1026,10 +1046,11 @@ export class Vehicles {
           const dist = this.g.render.camera.position.distanceTo(car.pos);
           this.g.sfx.hit(S_METAL, Math.min(1.3, -vn / 22), dist * 0.4);
           if (-vn > 9) this.g.sfx.thud(Math.min(1, -vn / 40), dist);
-          if (-vn > 12) {
+          if (car.drive && -vn > 7) car.drive.crash(-vn, X, Y, Z, _n);
+          if (-vn > (car.drive ? 8 : 12)) {
             const lp = this.toModel(car, X, Y, Z, new THREE.Vector3());
             this.own(car);
-            const [rm, gl] = this.dent(car, lp, 6 + Math.min(10, -vn * 0.35), Math.min(4, -vn * 0.12));
+            const [rm, gl] = this.dent(car, lp, 6 + Math.min(car.drive ? 14 : 10, -vn * 0.35), Math.min(car.drive ? 6 : 4, -vn * (car.drive ? 0.16 : 0.12)));
             if (rm || gl) car.dirty = true;
             if (gl) this.g.sfx.hit(S_GLASS, 0.7, dist * 0.5);
             this.g.fx.dust(X, Y + 0.3, Z, 0.7, 0.66, 0.6, 3, 1.5, 2.2);

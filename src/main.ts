@@ -64,11 +64,14 @@ function refreshTool() {
     : t.id === 'build' ? PALETTE[tools.pal].name : '';
 }
 tools.onChange = refreshTool;
+tools.onMsg = (m) => toast(m);
 refreshTool();
 
 // menu rápido (segurar Tab): o tempo quase para e o mouse aponta a ferramenta
 const wheel = new Wheel(TOOLS);
 (window as any).__g.wheel = wheel;
+// testes: avança a simulação sem desenhar
+(window as any).__g.step = (dt: number) => { tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale); game.update(dt); };
 wheel.onPick = (i) => { tools.select(i); game.sfx.ui('ok'); };
 wheel.onMove = () => game.sfx.ui('move');
 wheel.onClose = () => { ctl.lookFrozen = false; };
@@ -328,6 +331,8 @@ addEventListener('keydown', (e) => {
   if (!started || e.repeat) return;
   const c = e.code;
   if (c === 'Escape' && wheel.open) { wheelClose(false); return; }
+  // dirigindo: R desvira, H buzina (o carro lê as teclas), F sai do carro
+  if (tools.drive.driving && (c === 'KeyR' || c === 'KeyH' || c === 'KeyF' || c === 'KeyQ' || c === 'KeyE')) { if (c === 'KeyF') tools.drive.exit(); return; }
   if (c.startsWith('Digit')) { const d = +c.slice(5), n = d === 0 ? 9 : d - 1; if (n >= 0 && n < TOOLS.length) tools.select(n); wheelClose(false); }
   else if (c === 'KeyQ') tools.resize(-1);
   else if (c === 'KeyE') tools.resize(1);
@@ -1070,6 +1075,8 @@ async function goSandbox(id: string) {
   else { killMatch(); endDuel(); }
   menu.close();
   title = true;
+  // pista: já com a ferramenta de dirigir na mão
+  if (id === 'pista') tools.select(TOOLS.findIndex((t) => t.id === 'car'));
   if (here || touchMode) play();
   else showPause(true);
 }
