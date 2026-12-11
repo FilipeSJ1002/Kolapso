@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { SX, SY, SZ, DY, GRAVITY } from './config';
 import { M, S_METAL, S_GLASS, S_DIRT, LEAFY } from './materials';
 import { buildVehicle, mulHex, VS, PAINT, TIRE, TREAD, SEAT, DASH, ENGINE, CRACK, HEAD, TAIL, TURN, BEAC_R, BEAC_B, type VKind, type VModel } from './vehmodel';
-import { U } from './render';
+import { U, steadyLight } from './render';
 import { meshVehicle, makeVehMaterial } from './vmesh';
 import { P_NOSETTLE } from './debris';
 import type { Game } from './game';
@@ -92,12 +92,12 @@ export class Vehicles {
 
   constructor(public g: Game) {
     for (let i = 0; i < 2; i++) {
-      const l = new THREE.SpotLight(0xfff0d8, 0, 46, 0.62, 0.65, 1.5);
+      const l = steadyLight(new THREE.SpotLight(0xfff0d8, 0, 46, 0.62, 0.65, 1.5));
       l.castShadow = false; l.visible = false;
       g.render.scene.add(l, l.target);
       this.headL.push(l);
     }
-    this.beacL = new THREE.PointLight(0xff2020, 0, 40, 1.6);
+    this.beacL = steadyLight(new THREE.PointLight(0xff2020, 0, 40, 1.6));
     this.beacL.visible = false;
     g.render.scene.add(this.beacL);
   }

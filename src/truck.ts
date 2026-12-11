@@ -4,7 +4,7 @@ import { M, SOLID, LEAFY, KIND, HARD, GLASSY, SOUND, WATERY, K_TERRAIN, K_GRANUL
 import { meshVehicle, makeVehMaterial } from './vmesh';
 import { VS } from './vehmodel';
 import { buildMonster } from './truckmodel';
-import { U } from './render';
+import { U, steadyLight } from './render';
 import type { Game } from './game';
 import type { Controls } from './controls';
 
@@ -49,7 +49,7 @@ export class Truck {
   throttle = 0;
 
   constructor(public g: Game, public ctl: Controls) {
-    this.lamp = new THREE.SpotLight(0xfff1cc, 0, 70, 0.6, 0.5, 1.4);
+    this.lamp = steadyLight(new THREE.SpotLight(0xfff1cc, 0, 70, 0.6, 0.5, 1.4));
     this.lamp.position.set(0, 4.55, 4.5);
     this.lamp.target.position.set(0, 1.5, 40);
     this.tilt.add(this.lamp, this.lamp.target);

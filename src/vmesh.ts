@@ -1,3 +1,4 @@
+import { fastBounds } from './mesher';
 // Malha dos veículos de voxel fino: faces vizinhas iguais viram um retângulo só (malha gulosa), com
 // oclusão de ambiente nos cantos e normal "lisa" (o gradiente da ocupação borrada): o para-brisa em degraus
 // reflete como um vidro inclinado só, mas o contorno continua feito de cubinhos.
@@ -49,7 +50,7 @@ class Out {
     g.setAttribute('vcol', new THREE.BufferAttribute(this.col.slice(0, n * 4), 4, true));
     g.setAttribute('vmat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4, true));
     g.setIndex(new THREE.BufferAttribute(n > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
-    g.computeBoundingSphere();
+    fastBounds(g);
     return g;
   }
 }

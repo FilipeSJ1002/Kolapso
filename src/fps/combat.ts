@@ -13,6 +13,7 @@ import { P_NOSETTLE } from '../debris';
 import { VS } from '../vehmodel';
 import type { GenResult } from '../gen';
 import type { FpsLink } from './net';
+import { steadyLight } from '../render';
 
 /** Camada dos objetos que mexem (soldados, pedaços): não entram na sombra da lua, só na da lanterna. */
 export const L_DYN = 2;
@@ -317,7 +318,7 @@ export class Combat {
     r.camera.layers.enable(L_DYN);
     // lanternas dos bots mais perto (sem sombra)
     for (let i = 0; i < 2; i++) {
-      const l = new THREE.SpotLight(0xfff0d0, 0, 46, 0.42, 0.55, 1.5);
+      const l = steadyLight(new THREE.SpotLight(0xfff0d0, 0, 46, 0.42, 0.55, 1.5));
       l.castShadow = false;
       r.scene.add(l, l.target);
       this.spots.push({ l, s: null });

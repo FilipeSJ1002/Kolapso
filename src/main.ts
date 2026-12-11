@@ -760,6 +760,8 @@ function startDuel(over?: Partial<DuelCfg>) {
   duel.onHero = (i, id) => { if (i === 0) menu.titan.hero = id; else menu.titan.hero2 = id; menu.persist(); };
   setDuelKeys();
   (window as any).__g.duel = duel;
+  // os titãs trazem modelos e materiais novos: compila tudo antes da briga começar
+  if (!loadingMap && !params.has('nowarm')) { showLoader('Preparando os titãs'); void finishLoader('Preparando os titãs', false); }
 }
 /** Nomes das teclas no HUD de cada jogador: teclado ou botões do controle dele. */
 function setDuelKeys() {
@@ -796,6 +798,7 @@ async function goTitanNet(link: NetLink, hc: HostCfg) {
   duel.onLeave = () => toMenu();
   duel.onAgain = () => toMenu('online');
   (window as any).__g.duel = duel;
+  showLoader('Preparando os titãs'); void finishLoader('Preparando os titãs', false);
   game.sfx.start();
   duel.update(1 / 60); duel.pause(true); showCPause(true);
 }
@@ -1045,8 +1048,10 @@ async function loadMap(id: string, panel = 'main') {
   tools.clear();
   title = true;
   game.map = mapById(id);
+  showLoader('Carregando ' + game.map.name);
   await game.reset(progress);
   syncCenter();
+  await finishLoader();
   menu.setReady(true);
   loadingMap = false;
   aqWarm = 2.5; aqAcc = 0; aqN = 0;
@@ -1085,6 +1090,41 @@ async function goSandbox(id: string) {
 function progress(p: number, msg: string) {
   $('loadFill').style.width = `${(p * 100).toFixed(0)}%`;
   $('loadMsg').textContent = msg;
+  // a tela grande reserva o fim da barra para os shaders
+  const k = Math.min(0.86, p * 0.86);
+  $('ldFill').style.width = `${(k * 100).toFixed(0)}%`;
+  $('ldPct').textContent = `${(k * 100).toFixed(0)}%`;
+  $('ldMsg').textContent = p >= 1 ? 'Compilando shaders' : msg;
+}
+const TIPS = [
+  'Segure o clique para carregar um soco: quanto mais tempo, mais longe o outro voa.',
+  'Na Pista, segure R para desvirar o carro e H para buzinar.',
+  'O jogo ajusta a qualidade sozinho pelo seu FPS; dá para travar em Ajustes.',
+  'Prédios desabam andar por andar: acerte a base para derrubar tudo.',
+  'No modo Titãs, E agarra carros, pedaços de prédio e até o inimigo.',
+  'Rebobinar remonta o mundo inteiro: os farelos voltam voando.',
+  'Feche outras abas pesadas para o jogo ficar mais fluido.',
+];
+let loaderOn = false;
+function showLoader(msg = 'Preparando…') {
+  const el = $('loader');
+  loaderOn = true;
+  el.hidden = false; el.classList.remove('out');
+  $('ldMsg').textContent = msg; $('ldFill').style.width = '0%'; $('ldPct').textContent = '0%';
+  $('ldTip').textContent = TIPS[(Math.random() * TIPS.length) | 0];
+}
+/** Compila os shaders atrás da tela, completa a barra e some com a tela. */
+async function finishLoader(msg = 'Compilando shaders', full = true) {
+  if (!loaderOn) showLoader(msg);
+  $('ldMsg').textContent = msg; $('ldFill').style.width = '90%'; $('ldPct').textContent = '90%';
+  await new Promise((r) => requestAnimationFrame(() => r(0)));
+  await game.render.warmup(full);
+  $('ldFill').style.width = '100%'; $('ldPct').textContent = '100%'; $('ldMsg').textContent = 'Pronto';
+  await new Promise((r) => setTimeout(r, 120));
+  loaderOn = false;
+  const el = $('loader');
+  el.classList.add('out');
+  setTimeout(() => { if (!loaderOn) el.hidden = true; }, 480);
 }
 
 const hot = (window as any).claude?.hot;
@@ -1100,8 +1140,10 @@ async function boot(data: any) {
   initInput();
   menu.open('main');
   menu.setReady(false);
+  showLoader();
   await game.build(progress);
   syncCenter();
+  await finishLoader();
   menu.setReady(true);
   if (data?.tod != null) setTod(data.tod);
   if (data?.tool != null) tools.select(data.tool);

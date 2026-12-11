@@ -430,6 +430,16 @@ class OverlayPass extends Pass {
   }
 }
 
+/** Luz que "apaga" sem sumir da cena: o three recompila TODOS os materiais quando o número de luzes muda,
+ *  então visible fica sempre true para ele e apagar vira intensidade zero (userData.on guarda o estado). */
+export function steadyLight<T extends THREE.Light>(l: T): T {
+  let base = l.intensity;
+  l.userData.on = l.visible;
+  Object.defineProperty(l, 'intensity', { get() { return this.userData.on ? base : 0; }, set(v: number) { base = v; }, configurable: true });
+  Object.defineProperty(l, 'visible', { get() { return true; }, set(v: boolean) { this.userData.on = v; }, configurable: true });
+  return l;
+}
+
 export class Render {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -493,6 +503,8 @@ export class Render {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
+    // conferir erro de shader trava o jogo esperando a compilação: só no desenvolvimento
+    this.renderer.debug.checkShaderErrors = !!(import.meta as any).env?.DEV;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.3, 4000);
@@ -515,11 +527,11 @@ export class Render {
     s.add(sun, sun.target, this.hemi);
 
     for (let i = 0; i < 6; i++) {
-      const l = new THREE.PointLight(0xffc77a, 0, 60, 1.6);
+      const l = steadyLight(new THREE.PointLight(0xffc77a, 0, 60, 1.6));
       l.castShadow = false; s.add(l); this.lampLights.push(l);
     }
     for (let i = 0; i < 4; i++) {
-      const l = new THREE.PointLight(0xffa04a, 0, 140, 1.4);
+      const l = steadyLight(new THREE.PointLight(0xffa04a, 0, 140, 1.4));
       s.add(l); this.flashLights.push({ l, t: 1, i0: 0, dur: 1 });
     }
     this.makeClouds();
@@ -1030,7 +1042,52 @@ export class Render {
     }
     U.uCarLights.value = this.carLights ? THREE.MathUtils.smoothstep(this.todCur.lamp, 0.3, 0.8) : 0;
     this.updateVol();
+    // sombra do sol: na qualidade alta todo quadro; abaixo, no máximo 30 (média) ou 15 (leve) vezes por segundo
+    const sm = this.renderer.shadowMap;
+    let defer = false;
+    if (sm.needsUpdate && this.quality < 3) {
+      const now = performance.now();
+      if (now - this.shT < (this.quality <= 1 ? 62 : 30)) { defer = true; sm.needsUpdate = false; } else this.shT = now;
+    }
     this.composer.render();
+    if (defer) sm.needsUpdate = true;
+  }
+  private shT = 0;
+
+  /** Compila de uma vez todos os shaders (inclusive dos efeitos que ainda vão aparecer e de todas as qualidades),
+   *  por trás da tela de carregamento: assim nada trava na primeira explosão. */
+  async warmup(full = true) {
+    const sc = this.scene, r = this.renderer;
+    const shown: THREE.Object3D[] = [], culled: THREE.Object3D[] = [];
+    sc.traverse((o) => {
+      if ((o as THREE.Light).isLight) return;
+      if (!o.visible) { shown.push(o); o.visible = true; }
+      if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+    });
+    const q = this.quality, ovr = { ...this.ovr }, lens = this.lensPass.enabled;
+    const frame = () => new Promise<void>((res) => requestAnimationFrame(() => res()));
+    try {
+      // tudo ligado (sombra, oclusão, neblina, brilho): troca de qualidade depois não recompila nada
+      if (full) {
+        this.ovr = { ...this.ovr, shadows: true, vol: true, ao: true, bloom: true };
+        this.setQuality(3); this.lensPass.enabled = true;
+        await r.compileAsync(sc, this.camera);
+        r.shadowMap.needsUpdate = true; this.shT = 0;
+        this.composer.render();
+        await frame();
+      }
+      if (q < 3 || !full) {
+        this.ovr = ovr; this.setQuality(q); this.lensPass.enabled = lens;
+        await r.compileAsync(sc, this.camera);
+        r.shadowMap.needsUpdate = true; this.shT = 0;
+        this.composer.render();
+        await frame();
+      }
+    } catch (e) { console.warn('warmup', e); }
+    for (const o of shown) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    this.ovr = ovr; this.setQuality(q); this.lensPass.enabled = lens;
+    r.shadowMap.needsUpdate = true;
   }
 
   /** Luz volumétrica do quadro: ar do horário × névoa do mapa, sombra do sol, postes, clarões e fachos pedidos. */

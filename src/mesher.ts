@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { OPAQUE, GLASSY, EMIT, WATERY, PAT, INVIS, voxelColor } from './materials';
 
+/** Esfera de recorte direto da caixa (uma passada no array): o computeBoundingSphere do three faz duas, lentas. */
+export function fastBounds(g: THREE.BufferGeometry) {
+  const a = g.getAttribute('position').array as ArrayLike<number>;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < a.length; i += 3) {
+    const x = a[i], y = a[i + 1], z = a[i + 2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
+}
+
 // Buffers crescentes para a malha
 export class MeshBuf {
   pos: Int16Array; nrm: Int8Array; col: Uint8Array; emi: Uint8Array; mi: Uint8Array; idx: Uint32Array;
@@ -31,7 +45,7 @@ export class MeshBuf {
     const ni = this.quads * 6;
     if (v < 65536) geo.setIndex(new THREE.BufferAttribute(Uint16Array.from(this.idx.subarray(0, ni)), 1));
     else geo.setIndex(new THREE.BufferAttribute(this.idx.slice(0, ni), 1));
-    geo.computeBoundingSphere();
+    fastBounds(geo);
     return geo;
   }
 }

@@ -532,3 +532,14 @@ body.touch .bar { flex-wrap: wrap; justify-content: center; }
 #titan .tboss i { grid-column: 1 / -1; height: 8px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 90, 60, .35); border-radius: 2px; overflow: hidden; }
 #titan .tboss u { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #7a1408, #ff3a1a 70%, #ffb070); box-shadow: 0 0 12px rgba(255, 60, 30, .7); transition: width .25s; }
 #titan.cine .tboss { opacity: 0; }
+
+/* tela de carregamento: cobre tudo enquanto o mapa nasce e os shaders compilam */
+#loader { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 40%, #1a1d22 0%, #0b0d10 70%); transition: opacity .45s ease; }
+#loader.out { opacity: 0; pointer-events: none; }
+#loader[hidden] { display: none; }
+#loader .ldbox { width: min(460px, 84vw); display: grid; gap: 14px; }
+#loader .ldmsg { display: flex; justify-content: space-between; align-items: baseline; color: var(--dim); font: 600 13px/1 var(--display); letter-spacing: .16em; text-transform: uppercase; margin-top: 18px; }
+#loader .ldmsg b { color: var(--text); font-weight: 700; }
+#loader .ldtrack { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
+#loader .ldtrack i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ff7a3a, #ffd28a); box-shadow: 0 0 12px rgba(255,140,60,.6); transition: width .2s ease; }
+#loader .ldtip { margin: 6px 0 0; color: var(--faint); font-size: 13px; line-height: 1.45; min-height: 2.9em; }

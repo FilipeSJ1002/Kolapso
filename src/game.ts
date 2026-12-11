@@ -341,7 +341,7 @@ export class Game {
     const ls = this.render.lampLights;
     for (let i = 0; i < ls.length; i++) {
       const p = this.lamps[i];
-      if (!p || !ls[i].visible || !this.lampVox[i]) continue;
+      if (!p || !ls[i].userData.on || !this.lampVox[i]) continue;
       const m = this.world.get(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2]));
       if (m !== M.LAMP) ls[i].visible = false;
     }

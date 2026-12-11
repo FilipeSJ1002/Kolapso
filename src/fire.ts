@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SX, SY, SZ, N, DY, DZ } from './config';
 import { M } from './materials';
 import type { World } from './world';
+import { steadyLight } from './render';
 
 /** Quanto cada material pega fogo (chance relativa) e quanto tempo queima (s). */
 export const FLAM = new Float32Array(256);
@@ -40,7 +41,7 @@ export class Fire {
   onBurnOut: ((x: number, y: number, z: number, m: number) => void) | null = null;
 
   constructor(public world: World, scene: THREE.Scene) {
-    this.light = new THREE.PointLight(0xff8a3a, 0, 90, 1.5);
+    this.light = steadyLight(new THREE.PointLight(0xff8a3a, 0, 90, 1.5));
     this.light.castShadow = false;
     scene.add(this.light);
   }
