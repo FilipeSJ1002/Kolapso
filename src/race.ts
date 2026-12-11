@@ -10,6 +10,7 @@ import type { Controls } from './controls';
 import type { Car } from './vehicles';
 import type { VKind } from './vehmodel';
 import { ENGINES, engineOf, tune, type MotorState } from './engine_audio';
+import { RaceRec, Replay, LiveTV } from './replay';
 
 interface Racer {
   name: string; d: Drive; car: Car; me: boolean;
@@ -40,13 +41,18 @@ export class Race {
   private el: HTMLElement;
   private bigT = 0;
   c: Circuit;
+  rec!: RaceRec;
+  replay: Replay | null = null;
+  private afterReplay: (() => void) | null = null;
+  tv: LiveTV | null = null;
+  private fov0 = 50;
   private wrap = (s: number) => ((s % this.c.lap) + this.c.lap) % this.c.lap;
 
   constructor(public g: Game, public ctl: Controls, public me: Drive, opts: { cars?: number; laps?: number } = {}) {
     this.c = g.circuit!;
     this.laps = opts.laps ?? this.c.laps;
     this.el = document.getElementById('race') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'race' }));
-    this.el.innerHTML = '<div class="rbar"><b class="rpos"></b><span class="rlap"></span><span class="rspd"></span></div><ol class="rboard"></ol><div class="rbig"></div><div class="rend" hidden></div>';
+    this.el.innerHTML = '<div class="rbar"><b class="rpos"></b><span class="rlap"></span><span class="rspd"></span></div><ol class="rboard"></ol><div class="rbig"></div><div class="rend" hidden></div><div class="rrep"></div><div class="rkeys"><kbd>C</kbd> câmera de TV · <kbd>B</kbd> replay</div>';
     this.el.hidden = false;
     this.grid(opts.cars ?? 12);
   }
@@ -78,6 +84,9 @@ export class Race {
     }
     this.state = 'count'; this.t = 0;
     this.me.ai = null;
+    this.rec = new RaceRec(this.racers.map((r) => r.car));
+    for (const r of this.racers) r.d.onCrash = (v) => { if (v > 17 && this.state === 'go') this.rec.mark(r.car, v, 'crash'); };
+    this.fov0 = this.g.render.camera.fov;
   }
 
   /** põe o carro na pista em s/l, de pé e apontado para a frente */
@@ -189,7 +198,19 @@ export class Race {
   }
 
   update(dt: number) {
+    if (this.keyEdge('KeyB')) this.state === 'over' ? this.highlights(() => {}) : this.instant();
+    if (this.replay) {
+      const skip = this.keyEdge('Enter') || this.keyEdge('NumpadEnter');
+      if (skip || !this.replay.update(dt)) this.stopReplay();
+      else { this.repHud(); return; }
+    }
+    if (this.keyEdge('KeyC')) {
+      this.tv = this.tv ? null : new LiveTV(this.c, this.g.world, this.g.render.camera);
+      if (!this.tv) { const cam = this.g.render.camera; cam.fov = this.fov0; cam.updateProjectionMatrix(); }
+      this.big(this.tv ? 'Câmera de TV' : 'Câmera do carro', 'ready', 1.2);
+    }
     this.t += dt;
+    if (this.state !== 'count') this.rec.tick(dt);
     if (this.state === 'count') {
       const c = 3 - Math.floor(this.t);
       this.big(c > 0 ? String(c) : 'Vai!', c > 0 ? 'ready' : 'go');
@@ -200,7 +221,8 @@ export class Race {
     if (this.bigT <= 0) this.el.querySelector<HTMLElement>('.rbig')!.textContent = '';
     for (const r of this.racers) {
       if (r.d !== this.me) r.d.update(dt);
-      if (r.car.dead && !r.out) r.out = true;
+      if (r.car.dead && !r.out) { r.out = true; this.rec.mark(r.car, 30, 'boom'); }
+      if (!r.car.dead && this.state === 'go') { _u.set(0, 1, 0).applyQuaternion(r.car.quat); if (_u.y < 0.1) this.rec.mark(r.car, 20, 'flip'); }
       // guincho: o destroço some da pista um tempo depois (o que está pegando fogo queima antes)
       if (r.out && !r.car.dead && !r.me) {
         r.towT += dt;
@@ -220,9 +242,60 @@ export class Race {
     // jogador: o motor só solta depois da contagem
     if (this.state === 'count' && this.me.car) { this.me.thr = 0; this.me.hand = true; }
     if (this.state === 'go' && this.racers.every((r) => r.done || r.out || r.car.dead)) this.finish();
-    if (this.state === 'over' && (this.ctl.keys.has('Enter') || this.ctl.keys.has('NumpadEnter'))) { this.ctl.keys.delete('Enter'); this.onAgain?.(); }
+    if (this.state === 'over' && (this.keyEdge('Enter') || this.keyEdge('NumpadEnter'))) this.onAgain?.();
     this.hud();
     this.sounds();
+    const meCar = this.me.car ?? this.racers.find((r) => r.me)?.car;
+    if (this.tv && meCar && !meCar.dead) this.tv.update(meCar, dt);
+  }
+
+  private keyEdge(code: string) {
+    if (!this.ctl.keys.has(code)) return false;
+    this.ctl.keys.delete(code);
+    return true;
+  }
+
+  /** B: revê o último lance (ou os últimos segundos do jogador) em câmera lenta */
+  private instant() {
+    if (this.state === 'count' || this.rec.dur < 2) return;
+    const T = this.rec.t, ev = this.rec.events.filter((e) => T - e.t < 10).sort((a, b) => b.v - a.v)[0];
+    const me = this.racers.findIndex((r) => r.me);
+    const car = ev ? ev.car : Math.max(0, me);
+    const mid = ev ? ev.t : T - 3;
+    this.startReplay([{ t0: Math.max(0, mid - 3.5), t1: Math.min(this.rec.dur - 0.05, mid + 2.5), car, speed: 0.55, title: ev ? `Lance de ${this.racers[ev.car].name}` : 'Replay' }], () => {});
+  }
+
+  /** fim de corrida: os melhores lances, um atrás do outro */
+  private highlights(done: () => void) {
+    const best = this.rec.best(4);
+    if (!best.length) { done(); return; }
+    this.startReplay(best.map((e) => ({ t0: Math.max(0, e.t - 3), t1: Math.min(this.rec.dur - 0.05, e.t + 3.5), car: e.car, speed: 0.45, title: `${e.kind === 'boom' ? 'Explosão' : e.kind === 'flip' ? 'Capotagem' : 'Pancada'} · ${this.racers[e.car].name}` })), done);
+  }
+
+  private startReplay(shots: { t0: number; t1: number; car: number; speed: number; title: string }[], done: () => void) {
+    if (this.replay) this.stopReplay();
+    this.replay = new Replay(this.rec, this.c, this.g.world, this.g.render.camera, shots, Math.random() < 0.5 ? 'side' : 'heli');
+    this.afterReplay = done;
+    this.g.sfx.pack([]);
+    this.el.classList.add('replay');
+  }
+
+  private stopReplay() {
+    const r = this.replay;
+    if (!r) return;
+    this.replay = null;
+    r.end(this.fov0);
+    this.el.classList.remove('replay');
+    this.el.querySelector<HTMLElement>('.rrep')!.textContent = '';
+    const f = this.afterReplay; this.afterReplay = null;
+    f?.();
+  }
+
+  private repHud() {
+    const s = this.replay?.shot;
+    const e = this.el.querySelector<HTMLElement>('.rrep')!;
+    const txt = `<b>● REPLAY</b><span>${s?.title ?? ''}</span><i>Enter pula</i>`;
+    if (e.innerHTML !== txt) e.innerHTML = txt;
   }
 
   /** ronco dos 4 carros mais perto da câmera (volume, lado e Doppler) */
@@ -256,9 +329,14 @@ export class Race {
   private finish() {
     if (this.state === 'over') return;
     this.state = 'over';
+    this.tv = null;
+    this.highlights(() => this.results());
+  }
+
+  private results() {
     const rank = this.ranking();
     const end = this.el.querySelector<HTMLElement>('.rend')!;
-    end.innerHTML = `<h2>Bandeira quadriculada</h2><ol>${rank.map((r, i) => `<li class="${r.me ? 'me' : ''}"><b>${i + 1}º</b><span>${r.name}</span><i>${r.done ? 'chegou' : r.out || r.car.dead ? 'abandonou' : `volta ${Math.max(1, r.lap + 1)}`}</i></li>`).join('')}</ol><p><kbd>Enter</kbd> correr de novo · <kbd>Esc</kbd> menu</p>`;
+    end.innerHTML = `<h2>Bandeira quadriculada</h2><ol>${rank.map((r, i) => `<li class="${r.me ? 'me' : ''}"><b>${i + 1}º</b><span>${r.name}</span><i>${r.done ? 'chegou' : r.out || r.car.dead ? 'abandonou' : `volta ${Math.max(1, r.lap + 1)}`}</i></li>`).join('')}</ol><p><kbd>Enter</kbd> correr de novo · <kbd>B</kbd> melhores lances · <kbd>Esc</kbd> menu</p>`;
     end.hidden = false;
   }
 
@@ -295,6 +373,8 @@ export class Race {
   }
 
   dispose() {
+    if (this.replay) { this.replay.end(this.fov0); this.replay = null; }
+    if (this.tv) { const cam = this.g.render.camera; cam.fov = this.fov0; cam.updateProjectionMatrix(); this.tv = null; }
     for (const r of this.racers) {
       if (r.d === this.me) { this.me.exit(); this.me.top = 0; this.me.engine = null; }
       else r.d.clear();

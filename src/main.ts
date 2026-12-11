@@ -72,7 +72,7 @@ refreshTool();
 const wheel = new Wheel(TOOLS);
 (window as any).__g.wheel = wheel;
 // testes: avança a simulação sem desenhar
-(window as any).__g.step = (dt: number) => { tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale); race?.update(dt); game.update(dt); };
+(window as any).__g.step = (dt: number) => { tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale); race?.update(dt); if (!race?.replay) game.update(dt); };
 wheel.onPick = (i) => { tools.select(i); game.sfx.ui('ok'); };
 wheel.onMove = () => game.sfx.ui('move');
 wheel.onClose = () => { ctl.lookFrozen = false; };
@@ -1249,7 +1249,7 @@ function frame(dt: number) {
   if (!match && !duel) tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale);
   if (race && started) race.update(dt);
   // corrida pausada: o mundo congela (senão os adversários seguem sem piloto)
-  if (!race || started) game.update(dt);
+  if ((!race || started) && !race?.replay) game.update(dt);
   if (tools.busy) game.render.renderer.shadowMap.needsUpdate = true;
   // tremida de câmera
   const r = game.render;

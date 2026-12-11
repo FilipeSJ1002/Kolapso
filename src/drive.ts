@@ -59,6 +59,8 @@ export class Drive implements DriveHook {
   ai: ((d: Drive, dt: number) => void) | null = null;
   /** câmbio e giro do motor (som) */
   box: Gearbox | null = null;
+  /** batida forte (para o replay marcar o lance) */
+  onCrash: ((v: number) => void) | null = null;
   /** motor próprio (corrida); null = o do modelo */
   engine: EngineProf | null = null;
   private vtop = 56;
@@ -339,6 +341,7 @@ export class Drive implements DriveHook {
     const g = this.g;
     const dmg = Math.max(0, v - 10) * 1.2;
     this.hp -= dmg;
+    this.onCrash?.(v);
     const dist = this.bot ? g.render.camera.position.distanceTo(car.pos) : 0;
     if (dist < 60) g.render.shake = Math.max(g.render.shake, Math.min(0.9, v * 0.03) * (1 - dist / 60));
     if (v > 12) g.fx.sparks(X, Y, Z, Math.min(30, (v - 8) | 0), n.x, n.y, n.z, 10 + v * 0.4, 1);
