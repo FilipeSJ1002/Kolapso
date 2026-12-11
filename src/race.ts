@@ -4,7 +4,7 @@
 // fica no chão até conseguir voltar, ou abandona se o carro morreu.
 import * as THREE from 'three';
 import { Drive } from './drive';
-import { trackParam, trackPoint, trackS, turnK, LAP, START_S, TRACK } from './gen_track';
+import type { Circuit } from './circuit';
 import type { Game } from './game';
 import type { Controls } from './controls';
 import type { Car } from './vehicles';
@@ -27,7 +27,6 @@ const TOP = 58;
 const _p = [0, 0, 0, 0], _q = [0, 0, 0, 0];
 const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
 
-const wrap = (s: number) => ((s % LAP) + LAP) % LAP;
 const kmh = (v: number) => Math.round(Math.abs(v) * 1.8);
 
 export class Race {
@@ -40,9 +39,12 @@ export class Race {
   onLeave: (() => void) | null = null;
   private el: HTMLElement;
   private bigT = 0;
+  c: Circuit;
+  private wrap = (s: number) => ((s % this.c.lap) + this.c.lap) % this.c.lap;
 
   constructor(public g: Game, public ctl: Controls, public me: Drive, opts: { cars?: number; laps?: number } = {}) {
-    this.laps = opts.laps ?? 6;
+    this.c = g.circuit!;
+    this.laps = opts.laps ?? this.c.laps;
     this.el = document.getElementById('race') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'race' }));
     this.el.innerHTML = '<div class="rbar"><b class="rpos"></b><span class="rlap"></span><span class="rspd"></span></div><ol class="rboard"></ol><div class="rbig"></div><div class="rend" hidden></div>';
     this.el.hidden = false;
@@ -55,8 +57,8 @@ export class Race {
     const names = NAMES.slice().sort(() => Math.random() - 0.5);
     for (let i = 0; i < n; i++) {
       const row = i >> 1, col = i & 1;
-      const s = START_S - 12 - row * 13, l = col ? 5 : -5;
-      trackPoint(s, l, _p);
+      const gl = Math.min(5, this.c.hw - 4);
+      const s = this.c.start - 12 - row * 13, l = col ? gl : -gl;
       const me = i === meAt;
       const kind = me ? 'sedan' : KINDS[i % KINDS.length];
       const paint = me ? 0xe2672a : kind === 'taxi' || kind === 'police' || kind === 'cab' ? undefined : PAINTS[i % PAINTS.length];
@@ -70,6 +72,7 @@ export class Race {
       d.hp = 100;
       const r: Racer = { name: me ? 'Você' : names[i % names.length], d, car, me, s, lap: -1, prog: 0, lane: l, laneT: 2 + Math.random() * 3, skill: 0.93 + Math.random() * 0.1, aggro: Math.random(), stuckT: 0, flipT: 0, done: 0, out: false, hot: 0, inTurn: false, chkS: s, limp: 0, towT: 0 };
       this.place(r, s, l);
+      r.chkS = s;
       if (!me) d.ai = (dd, dt) => this.pilot(r, dd, dt);
       this.racers.push(r);
     }
@@ -80,9 +83,9 @@ export class Race {
   /** põe o carro na pista em s/l, de pé e apontado para a frente */
   private place(r: Racer, s: number, l: number) {
     const car = r.car;
-    trackPoint(s, l, _p);
+    this.c.point(s, l, _p);
     const x = _p[0], z = _p[1];
-    let y = TRACK.GY + 1;
+    let y = this.c.gy + 1;
     const w = this.g.world;
     while (y < 60 && (w.solid(Math.floor(x), y, Math.floor(z)) || w.solid(Math.floor(x), y + 1, Math.floor(z)))) y++;
     // ângulo que leva o eixo do carro (fwd) para a direção da pista
@@ -95,53 +98,67 @@ export class Race {
     r.s = s;
   }
 
+  /** velocidade boa para a curva que vem: v² = v_curva² + 2·freada·distância (o mais apertado na frente manda) */
+  private cornerV(s: number, sp: number) {
+    const C = this.c, kk = (4.1 + 0.11 * C.bank) * C.grip ** 0.3;
+    let v = 1e9;
+    const reach = Math.max(20, sp * 2.4);
+    for (let d = 0; d <= reach; d += 3) {
+      const k = Math.abs(C.curvAt(s + d));
+      if (k < 1e-4) continue;
+      const vc = kk * Math.sqrt(1 / k);
+      v = Math.min(v, Math.sqrt(vc * vc + 2 * 13 * Math.sqrt(C.grip) * d));
+    }
+    return v;
+  }
+
   /** piloto automático */
   private pilot(r: Racer, d: Drive, dt: number) {
-    const car = r.car;
+    const car = r.car, C = this.c, HW = C.hw, wrap = this.wrap, LAP = C.lap;
     if (this.state === 'count' || r.out) { d.thr = 0; d.steer = 0; d.hand = true; return; }
     d.hand = false;
     const p = car.pos, sp = d.speed;
-    const s = trackParam(p.x, p.z), lnow = trackS(p.x, p.z);
+    const loc = C.locate(p.x, p.z, r.s), s = loc.s, lnow = loc.lat;
+    const lim = HW - 5, off = Math.min(8, HW - 4);
     // quem está logo à frente na mesma faixa: desvia (se o lado estiver livre) ou segue atrás
     let tgt = TOP * r.skill;
-    const free = (lane: number) => this.racers.every((o) => o === r || o.car.dead || Math.abs(trackS(o.car.pos.x, o.car.pos.z) - lane) > 4.5 || Math.abs(((o.s - s + LAP * 1.5) % LAP) - LAP / 2) > 12);
+    const latOf = (o: Racer) => C.lat(o.car.pos.x, o.car.pos.z, o.s);
+    const free = (lane: number) => this.racers.every((o) => o === r || o.car.dead || Math.abs(latOf(o) - lane) > 4.5 || Math.abs(((o.s - s + LAP * 1.5) % LAP) - LAP / 2) > 12);
     for (const o of this.racers) {
       if (o === r || o.car.dead) continue;
       const ds = wrap(o.s - s);
       if (ds > 20 + Math.max(0, sp) * 0.3 || ds < 1) continue;
-      const lo = trackS(o.car.pos.x, o.car.pos.z);
+      const lo = latOf(o);
       if (Math.abs(lo - r.lane) > 4.5 && Math.abs(lo - lnow) > 4.5) continue;
       const vo = o.d.speed;
       if (vo < sp + 1) {
-        const a = Math.max(-10, Math.min(10, lo - 8)), b = Math.max(-10, Math.min(10, lo + 8));
-        const pick = (lo > 0 ? [a, b] : [b, a]).find((l) => Math.abs(l - lo) > 5 && free(l));
+        const a = Math.max(-lim, Math.min(lim, lo - off)), b = Math.max(-lim, Math.min(lim, lo + off));
+        const pick = (lo > 0 ? [a, b] : [b, a]).find((l) => Math.abs(l - lo) > 4 && free(l));
         if (pick !== undefined && !r.limp) { r.lane = pick; r.laneT = 2 + Math.random() * 2; }
         // sem espaço: cola atrás (os mais agressivos às vezes dão um toque)
         else if (ds < 14) tgt = Math.min(tgt, vo + (r.aggro > 0.7 ? 3 : -2));
       }
     }
-    // perdeu roda: sai da linha de corrida pela faixa de dentro, devagar, e abandona
+    // perdeu roda: sai da linha de corrida (apron ou beira de dentro), devagar, e abandona
     if (!r.limp && d.wheels.some((w) => w.lost)) r.limp = 0.001;
     if (r.limp) {
       r.limp += dt;
-      r.lane = -TRACK.HW - 3;
+      r.lane = C.look === 'oval' ? -HW - 3 : -(HW - 2);
       tgt = Math.min(tgt, 14);
       if (r.limp > 7 || Math.abs(sp) < 1 && r.limp > 2) { r.out = true; d.thr = 0; d.hand = true; return; }
     }
     // troca de faixa de vez em quando (ultrapassagem, linha por fora na curva)
     r.laneT -= dt;
-    if (r.laneT <= 0 && !r.limp) { r.laneT = 3 + Math.random() * 4; const nl = Math.max(-10, Math.min(10, r.lane + (Math.random() - 0.5) * 10)); if (free(nl)) r.lane = nl; }
-    // curva chegando: desce para a velocidade da curva (inclinação ajuda)
+    if (r.laneT <= 0 && !r.limp) { r.laneT = 3 + Math.random() * 4; const nl = Math.max(-lim, Math.min(lim, r.lane + (Math.random() - 0.5) * 10)); if (free(nl)) r.lane = nl; }
+    // curva chegando: freia para a velocidade da curva (inclinação e aderência do piso contam)
     const look = 10 + Math.max(0, sp) * 0.5;
-    trackPoint(s + Math.max(sp, 10) * 1.7, 0, _q);
-    const tkAhead = Math.max(turnK(_q[0], _q[1]), turnK(p.x, p.z));
-    const turn = tkAhead > 0.2;
+    const turn = C.turnAt(s + Math.max(sp, 10) * 1.2) > 0.25 || C.turnAt(s) > 0.25;
     // às vezes o piloto erra a freada e chega quente demais na curva (aí é muro ou rodada)
     if (turn && !r.inTurn) r.hot = Math.random() < 0.07 + r.aggro * 0.1 ? 6 + Math.random() * 6 : 0;
     r.inTurn = turn;
-    if (turn) tgt = Math.min(tgt, 29 + r.skill * 5 + (r.lane > 3 ? 1.5 : 0) + (1 - tkAhead) * 12 + r.hot);
+    tgt = Math.min(tgt, this.cornerV(s, sp) + (r.skill - 0.98) * 40 + (turn ? r.hot : 0));
     // volante: mira um ponto à frente na faixa escolhida
-    trackPoint(s + look, r.lane, _p);
+    C.point(s + look, r.lane, _p);
     _f.set(d.fwd, 0, 0).applyQuaternion(car.quat);
     const dx = _p[0] - p.x, dz = _p[1] - p.z;
     const ang = Math.atan2(_f.x * dz - _f.z * dx, _f.x * dx + _f.z * dz);   // + = esquerda
@@ -149,12 +166,12 @@ export class Race {
     const want = Math.max(-1, Math.min(1, (-ang) / Math.max(0.05, d.steerMax()) * 1.2));
     d.steer += (want - d.steer) * Math.min(1, dt * 8);
     // contramão (rodou): volta na direção certa devagar
-    trackPoint(s, 0, _q);
+    C.point(s, 0, _q);
     const along = _f.x * _q[2] + _f.z * _q[3];
     if (along < 0.2) tgt = Math.min(tgt, 12);
-    d.thr = sp < tgt - 1 ? 1 : sp > tgt + 3 ? -0.7 : 0.25;
     // fora da pista (grama ou parede): volta para o asfalto
-    if (Math.abs(lnow) > TRACK.HW + 1) tgt = Math.min(tgt, 18);
+    if (Math.abs(lnow) > HW + 1) tgt = Math.min(tgt, 18);
+    d.thr = sp < tgt - 1 ? 1 : sp > tgt + 3 ? -0.7 : 0.25;
     // virou ou travou: espera um pouco e volta para a pista (se o carro ainda anda)
     _u.set(0, 1, 0).applyQuaternion(car.quat);
     r.flipT = _u.y < 0.45 ? r.flipT + dt : 0;
@@ -164,7 +181,7 @@ export class Race {
     if (r.stuckT > 4) { stuck = wrap(s - r.chkS) < 10 || wrap(s - r.chkS) > LAP - 10; r.stuckT = 0; r.chkS = s; }
     if (r.flipT > 3 || stuck) {
       if (d.hp < 12 || d.wheels.filter((w) => w.lost).length >= 2 || car.burn > 0) { r.out = true; return; }
-      this.place(r, s - 6, Math.max(-8, Math.min(8, lnow)));
+      this.place(r, s - 6, Math.max(-lim, Math.min(lim, lnow)));
       r.chkS = s - 6;
       r.flipT = r.stuckT = 0;
       this.g.fx.poof(car.pos.x, car.pos.y, car.pos.z);
@@ -190,8 +207,9 @@ export class Race {
         if (r.towT > (r.car.burn > 0 ? 16 : 8)) { const c = r.car.pos; this.g.fx.poof(c.x, c.y, c.z); this.g.vehicles.kill(r.car); }
       }
       if (r.out || r.car.dead) continue;
-      const s = trackParam(r.car.pos.x, r.car.pos.z);
-      const a0 = wrap(r.s - START_S), a1 = wrap(s - START_S);
+      const LAP = this.c.lap, wrap = this.wrap;
+      const s = this.c.param(r.car.pos.x, r.car.pos.z, r.s);
+      const a0 = wrap(r.s - this.c.start), a1 = wrap(s - this.c.start);
       if (this.state !== 'count') {
         if (a0 > LAP * 0.75 && a1 < LAP * 0.25) this.lapUp(r);
         else if (a0 < LAP * 0.25 && a1 > LAP * 0.75) r.lap--;

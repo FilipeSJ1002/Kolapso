@@ -3,7 +3,7 @@
 // é destruído (explosão, carro capotando), o pedaço de asfalto some junto e o buraco aparece.
 import * as THREE from 'three';
 import { SX, SZ, CS, CX } from './config';
-import { surfH, trackS, trackParam, TRACK, START_S } from './gen_track';
+import type { Circuit } from './circuit';
 import type { Game } from './game';
 
 const TILE = CS;
@@ -12,21 +12,37 @@ const C_ASPH = new THREE.Color(0x34363b), C_ASPH2 = new THREE.Color(0x2c2e32), C
 const C_WHITE = new THREE.Color(0xe8e8e4), C_YEL = new THREE.Color(0xe0b020), C_DARK = new THREE.Color(0x1a1b1e);
 const _c = new THREE.Color();
 
-/** cor do asfalto num canto (x,z): as faixas pintadas misturam nas bordas (sem serrilhado) */
-function colAt(x: number, z: number) {
-  const { HW } = TRACK;
-  const s = trackS(x, z), a = trackParam(x, z);
+const C_DIRT = new THREE.Color(0x8a5a3a), C_DIRT2 = new THREE.Color(0x7a4c30), C_PACK = new THREE.Color(0xa47452), C_MUD = new THREE.Color(0x3b2b20);
+
+/** cor do piso num canto (x,z): as faixas pintadas misturam nas bordas (sem serrilhado) */
+function colAt(C: Circuit, x: number, z: number) {
+  const { hw } = C;
+  const r = C.locate(x, z), s = r.lat, a = r.s;
   const n = ((x * 73856093) ^ (z * 19349663)) >>> 0;
-  _c.copy(C_ASPH).lerp(C_ASPH2, (n % 100) / 100 * 0.7);
-  // linha de borracha: por onde os carros passam
-  const groove = Math.max(0, 1 - Math.abs(s - 2) / 6) * 0.35;
-  if (groove) _c.lerp(C_RUB, groove);
   const band = (d: number, w: number) => Math.max(0, Math.min(1, (w - d) / 0.7 + 0.5));
-  const wy = band(Math.abs(s - (-HW + 1.2)), 0.6);
-  if (wy > 0) _c.lerp(C_YEL, wy);
-  const ww = band(HW - 0.8 - s, 0);
-  if (ww > 0) _c.lerp(C_WHITE, ww);
-  if (Math.abs(a - START_S) <= 1.6) _c.copy(((Math.floor(a) + Math.floor(s / 1.5)) & 1) ? C_WHITE : C_DARK);
+  if (C.look === 'dirt') {
+    _c.copy(C_DIRT).lerp(C_DIRT2, (n % 100) / 100);
+    // terra batida onde os carros passam, lama nas poças
+    _c.lerp(C_PACK, Math.max(0, 1 - Math.abs(s) / (hw * 0.6)) * 0.45);
+    const m = C.mud ? C.mud(x, z) : 0;
+    if (m > 0) _c.lerp(C_MUD, Math.min(1, m * 1.4));
+  } else {
+    _c.copy(C_ASPH).lerp(C_ASPH2, (n % 100) / 100 * 0.7);
+    // linha de borracha: por onde os carros passam
+    const groove = Math.max(0, 1 - Math.abs(s - (C.look === 'oval' ? 2 : 0)) / 6) * 0.35;
+    if (groove) _c.lerp(C_RUB, groove);
+    if (C.look === 'oval') {
+      const wy = band(Math.abs(s - (-hw + 1.2)), 0.6);
+      if (wy > 0) _c.lerp(C_YEL, wy);
+    } else {
+      const wl = band(hw - 0.8 + s, 0);
+      if (wl > 0) _c.lerp(C_WHITE, wl);
+    }
+    const ww = band(hw - 0.8 - s, 0);
+    if (ww > 0) _c.lerp(C_WHITE, ww);
+  }
+  const da = Math.abs(((a - C.start) % C.lap + C.lap * 1.5) % C.lap - C.lap / 2);
+  if (da <= 1.6 && Math.abs(s) <= hw) _c.copy(((Math.floor(a) + Math.floor(s / 1.5)) & 1) ? C_WHITE : C_DARK);
 }
 
 export class TrackSkin {
@@ -35,8 +51,8 @@ export class TrackSkin {
   private dirtyT = new Set<number>();
   private mat: THREE.MeshStandardMaterial;
 
-  constructor(private g: Game, private top: Int16Array) {
-    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
+  constructor(private g: Game, private top: Int16Array, private C: Circuit) {
+    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: C.look === 'dirt' ? 0.97 : 0.86, metalness: 0 });
     this.group.name = 'trackskin';
     g.render.scene.add(this.group);
     for (let t = 0; t < NT * NT; t++) this.build(t);
@@ -58,12 +74,12 @@ export class TrackSkin {
     const old = this.tiles[t];
     if (old) { this.group.remove(old); old.geometry.dispose(); this.tiles[t] = null; }
     const tx = (t % NT) * TILE, tz = Math.floor(t / NT) * TILE;
-    const w = this.g.world, { HW } = TRACK;
+    const w = this.g.world, C = this.C, HW = C.hw;
     const pos: number[] = [], nrm: number[] = [], col: number[] = [], idx: number[] = [];
-    const h = (x: number, z: number) => surfH(x, z) + 0.03;
+    const h = (x: number, z: number) => C.surfH(x, z) + 0.03;
     for (let z = tz; z < tz + TILE; z++) for (let x = tx; x < tx + TILE; x++) {
-      const s = trackS(x + 0.5, z + 0.5);
-      if (s < -HW || s > HW + 1.2) continue;
+      const s = C.lat(x + 0.5, z + 0.5);
+      if (s < (C.look === 'oval' ? -HW : -HW - 1.2) || s > HW + 1.2) continue;
       // chão de blocos embaixo arrancado: sem asfalto aqui
       const base = this.top[x + SX * z] - 1;
       if (!w.solid(x, base, z)) continue;
@@ -74,7 +90,7 @@ export class TrackSkin {
       const nl = Math.hypot(nx, 1, nz);
       const v = pos.length / 3;
       pos.push(x, h00, z, x + 1, h10, z, x + 1, h11, z + 1, x, h01, z + 1);
-      for (const [cx, cz] of [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]]) { nrm.push(nx / nl, 1 / nl, nz / nl); colAt(cx, cz); col.push(_c.r, _c.g, _c.b); }
+      for (const [cx, cz] of [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]]) { nrm.push(nx / nl, 1 / nl, nz / nl); colAt(C, cx, cz); col.push(_c.r, _c.g, _c.b); }
       idx.push(v, v + 2, v + 1, v, v + 3, v + 2);
     }
     if (!idx.length) return;

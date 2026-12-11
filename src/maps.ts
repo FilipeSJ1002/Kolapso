@@ -8,6 +8,7 @@ import { generateCity } from './gen_city';
 import { generateLondon } from './gen_london';
 import { generateParis } from './gen_paris';
 import { generateTrack, generateRace } from './gen_track';
+import { generateShort, generateDirt, generateEight } from './gen_circuits';
 
 export type Mode = 'sandbox' | 'combat';
 
@@ -45,6 +46,9 @@ export const MAPS: MapDef[] = [
   { id: 'paris', name: 'Paris', desc: 'A torre de ferro, o Sena com barcos de passeio, cafés, bulevares e jardins', icon: 'paris', mode: 'sandbox', gen: generateParis, tod: 0, fog: [400, 1600], critters: true, haze: 1.45 },
   { id: 'pista', name: 'Pista', desc: 'Oval de corrida com curvas inclinadas, muro e alambrado, boxes cheios de carros e um pátio de rampas para saltar, capotar e amassar', icon: 'track', mode: 'sandbox', gen: generateTrack, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
   { id: 'corrida', name: 'Corrida', desc: 'Doze carros no oval, largada dois a dois, 6 voltas: encosta, roda, capota, pega fogo e explode', icon: 'flag', mode: 'sandbox', gen: generateRace, race: true, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
+  { id: 'curto', name: 'Oval curto', desc: 'Pista pequena e muito inclinada: 12 carros colados, 10 voltas, bate-e-volta o tempo todo', icon: 'flag', mode: 'sandbox', gen: generateShort, race: true, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
+  { id: 'terra', name: 'Terra', desc: 'Chão batido cheio de curvas, buracos, poças de lama que escorregam e barreiras de pneu e feno', icon: 'flag', mode: 'sandbox', gen: generateDirt, race: true, tod: 0, fog: [380, 1500], critters: false, haze: 1.5 },
+  { id: 'oito', name: 'Oito', desc: 'Pista em forma de oito: os carros se cruzam no meio a cada volta', icon: 'flag', mode: 'sandbox', gen: generateEight, race: true, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
   soon('gigante', 'Gigante', 'Um gigante de voxels deitado: pele, carne e osso', 'giant'),
   { id: 'ruinas', name: 'Cidade em ruínas', desc: 'Noite fechada, neblina e tudo destrutível', icon: 'ruins', mode: 'combat', gen: generateTown, tod: 4, fog: [4, 118], critters: false, fogVol: [50, 215], dark: 1 },
 ];

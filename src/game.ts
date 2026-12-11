@@ -203,7 +203,8 @@ export class Game {
     this.bridge.setup(res.bridge);
     this.city.setup(res.city);
     // pista: asfalto liso por cima dos blocos
-    this.skin?.dispose(); this.skin = res.ground ? new TrackSkin(this, res.ground.h) : null;
+    this.circuit = res.circuit ?? null;
+    this.skin?.dispose(); this.skin = res.ground && res.circuit ? new TrackSkin(this, res.ground.h, res.circuit) : null;
     this.render.onChunk = this.skin ? (c) => this.skin?.chunk(c) : null;
     this.rewind.afterBuild();
     if (this.lookOf !== this.map.id) {
@@ -252,6 +253,7 @@ export class Game {
   }
 
   skin: TrackSkin | null = null;
+  circuit: import('./circuit').Circuit | null = null;
   update(dt: number) {
     this.skin?.update();
     this.toppleFail.clear();

@@ -322,7 +322,8 @@ export class Drive implements DriveHook {
 
   /** aderência do chão: asfalto segura, grama e terra escorregam, brita e areia mais ainda */
   private grip(x: number, y: number, z: number) {
-    const m = this.g.world.get(Math.floor(x), Math.floor(y - 0.3), Math.floor(z));
+    const W = this.g.world, ix = Math.floor(x), iz = Math.floor(z);
+    const m = W.get(ix, Math.floor(y - 0.3), iz) || W.get(ix, Math.floor(y - 1.3), iz);   // piso liso por cima: o bloco é o de baixo
     if (m === M.GRASS || m === M.GRASS2 || m === M.DIRT || m === M.TOPSOIL || m === M.DEADGRASS) return 0.72;
     if (m === M.GRAVEL || m === M.SAND || m === M.MUD) return 0.55;
     if (m === M.VEH || m === M.METAL || m === M.METAL_DARK) return 0.8;

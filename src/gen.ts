@@ -8,6 +8,8 @@ import { WATER_SPREAD } from './water';
 export interface GenResult {
   /** chão liso para as rodas (pista): altura do topo original por coluna e a versão suavizada */
   ground?: { h: Int16Array; f: Float32Array };
+  /** pista de corrida (linha do meio, piso liso, voltas) */
+  circuit?: import('./circuit').Circuit;
   lamps: [number, number, number][]; spawn: [number, number, number];
   /** Pontos para conquistas: topo do castelo, topo de cada dominó e a caixa da estufa. */
   marks: { castle: number; dominoes: number[]; glass: [number, number, number, number, number, number] };

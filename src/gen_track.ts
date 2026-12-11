@@ -9,6 +9,7 @@ import type { GenResult } from './gen';
 import { Kit, sstep } from './genkit';
 import type { VehSpawn } from './vehicles';
 import type { VKind } from './vehmodel';
+import { Circuit } from './circuit';
 
 /** Linha do meio da pista: retângulo de cantos redondos (centro CX,CZ; meia-largura A,B; raio do canto RC). */
 export const TRACK = {
@@ -76,13 +77,18 @@ export function trackPoint(s: number, l: number, out: number[] = [0, 0, 0, 0]) {
   return C(-BX, BZ, Math.PI - (s - S7) / TRACK.RC, -1);
 }
 
-/** altura do asfalto liso (contínua, inclinada nas curvas) em (x,z); NaN fora do asfalto */
-export function surfH(x: number, z: number) {
-  const s = trackS(x, z), { HW, GY, BANK } = TRACK;
-  if (s < -HW - 0.5 || s > HW + 3) return NaN;
-  const tk = turnK(x, z);
-  return GY + 1 + BANK * tk * Math.max(0, Math.min(1, (s + HW) / (2 * HW)));
+/** o oval como circuito genérico (piso liso, inclinação, posição na volta) */
+let OVAL: Circuit | null = null;
+export function ovalCircuit() {
+  if (!OVAL) {
+    const pts: [number, number][] = [];
+    const n = Math.round(LAP);
+    for (let i = 0; i < n; i++) { const p = trackPoint(i * LAP / n, 0); pts.push([p[0], p[1]]); }
+    OVAL = new Circuit(pts, { hw: TRACK.HW, gy: TRACK.GY, bank: TRACK.BANK, start: BX + 10, look: 'oval' });
+  }
+  return OVAL;
 }
+export function surfH(x: number, z: number) { return ovalCircuit().surfH(x, z); }
 
 /** largada: na reta de baixo, em frente à arquibancada */
 export const START_S = BX + 10;
@@ -243,5 +249,5 @@ function buildTrack(w: World, seed: number, race: boolean): GenResult {
     gf[i] = isNaN(sh) ? H[i] + 1 : sh;
   }
   const st = trackPoint(START_S - 30, 0);
-  return k.result([st[0], GY + 9, st[1] - 4], { center: [128, GY + 4, 128], vehicles, ground: { h: gh, f: gf } });
+  return k.result([st[0], GY + 9, st[1] - 4], { center: [128, GY + 4, 128], vehicles, ground: { h: gh, f: gf }, circuit: ovalCircuit() });
 }
