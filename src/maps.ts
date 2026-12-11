@@ -7,7 +7,7 @@ import { generateBridge } from './gen_bridge';
 import { generateCity } from './gen_city';
 import { generateLondon } from './gen_london';
 import { generateParis } from './gen_paris';
-import { generateTrack } from './gen_track';
+import { generateTrack, generateRace } from './gen_track';
 
 export type Mode = 'sandbox' | 'combat';
 
@@ -30,6 +30,8 @@ export interface MapDef {
   dark?: number;
   /** neblina comum quando a luz volumétrica está ligada (a de perto vem do ar) */
   fogVol?: [number, number];
+  /** abre direto numa corrida (pista oval com adversários) */
+  race?: boolean;
 }
 
 const soon = (id: string, name: string, desc: string, icon: string): MapDef => ({ id, name, desc, icon, mode: 'sandbox', soon: true, gen: generate, tod: 0, fog: [380, 1600], critters: true });
@@ -41,7 +43,8 @@ export const MAPS: MapDef[] = [
   { id: 'ponte', name: 'Ponte vermelha', desc: 'Uma ponte pênsil gigante sobre o mar, com barcos passando por baixo', icon: 'bridge', mode: 'sandbox', gen: generateBridge, tod: 0, fog: [420, 1700], critters: true, haze: 1.35 },
   { id: 'londres', name: 'Londres', desc: 'Torre do relógio com a hora certa, o Parlamento, a roda-gigante e ônibus de dois andares', icon: 'london', mode: 'sandbox', gen: generateLondon, tod: 0, fog: [380, 1500], critters: true, haze: 1.7 },
   { id: 'paris', name: 'Paris', desc: 'A torre de ferro, o Sena com barcos de passeio, cafés, bulevares e jardins', icon: 'paris', mode: 'sandbox', gen: generateParis, tod: 0, fog: [400, 1600], critters: true, haze: 1.45 },
-  { id: 'pista', name: 'Pista', desc: 'Circuito com curvas inclinadas, boxes cheios de carros e um pátio de rampas para saltar, capotar e amassar', icon: 'track', mode: 'sandbox', gen: generateTrack, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
+  { id: 'pista', name: 'Pista', desc: 'Oval de corrida com curvas inclinadas, muro e alambrado, boxes cheios de carros e um pátio de rampas para saltar, capotar e amassar', icon: 'track', mode: 'sandbox', gen: generateTrack, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
+  { id: 'corrida', name: 'Corrida', desc: 'Doze carros no oval, largada dois a dois, 6 voltas: encosta, roda, capota, pega fogo e explode', icon: 'flag', mode: 'sandbox', gen: generateRace, race: true, tod: 0, fog: [400, 1600], critters: false, haze: 1.2 },
   soon('gigante', 'Gigante', 'Um gigante de voxels deitado: pele, carne e osso', 'giant'),
   { id: 'ruinas', name: 'Cidade em ruínas', desc: 'Noite fechada, neblina e tudo destrutível', icon: 'ruins', mode: 'combat', gen: generateTown, tod: 4, fog: [4, 118], critters: false, fogVol: [50, 215], dark: 1 },
 ];

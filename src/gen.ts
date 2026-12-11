@@ -6,6 +6,8 @@ import { WATER_SPREAD } from './water';
 
 // Gera a ilha-diorama: terreno em camadas, vila, árvores, farol e brinquedos.
 export interface GenResult {
+  /** chão liso para as rodas (pista): altura do topo original por coluna e a versão suavizada */
+  ground?: { h: Int16Array; f: Float32Array };
   lamps: [number, number, number][]; spawn: [number, number, number];
   /** Pontos para conquistas: topo do castelo, topo de cada dominó e a caixa da estufa. */
   marks: { castle: number; dominoes: number[]; glass: [number, number, number, number, number, number] };

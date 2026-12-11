@@ -1,3 +1,4 @@
+import { Race } from './race';
 import * as THREE from 'three';
 import { Game } from './game';
 import { Controls } from './controls';
@@ -71,7 +72,7 @@ refreshTool();
 const wheel = new Wheel(TOOLS);
 (window as any).__g.wheel = wheel;
 // testes: avança a simulação sem desenhar
-(window as any).__g.step = (dt: number) => { tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale); game.update(dt); };
+(window as any).__g.step = (dt: number) => { tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale); race?.update(dt); game.update(dt); };
 wheel.onPick = (i) => { tools.select(i); game.sfx.ui('ok'); };
 wheel.onMove = () => game.sfx.ui('move');
 wheel.onClose = () => { ctl.lookFrozen = false; };
@@ -701,6 +702,17 @@ menu.onlineC = onlineC;
 onlineC.onChange = () => menu.refreshOnline();
 onlineC.onStart = (hc) => { void goCombatNet(hc); };
 (window as any).__g.onlineC = onlineC;
+// ---------- corrida ----------
+let race: Race | null = null;
+function killRace() { if (!race) return; race.dispose(); race = null; (window as any).__g.race = null; }
+function startRace() {
+  killRace();
+  tools.select(TOOLS.findIndex((t) => t.id === 'car'));
+  race = new Race(game, ctl, tools.drive);
+  race.onAgain = () => { void (async () => { killRace(); if (await loadMap(game.map.id)) { menu.close(); startRace(); play(); } })(); };
+  (window as any).__g.race = race;
+}
+(window as any).__g.startRace = () => startRace();
 function killMatch() {
   if (!match) return;
   const net = !!match.c.net;
@@ -1029,6 +1041,7 @@ function toMenu(panel = 'main') {
   document.body.classList.remove('photo');
   const wasNet = !!duel?.net, wasNetC = !!match?.c.net;
   if (duel) { endDuel(); fade(500); }
+  killRace();
   if (wasNet && panel !== 'online') online.leave();
   if (wasNetC && panel !== 'onlinec') onlineC.leave();
   if (game.map.mode === 'combat') startCombat(false);
@@ -1044,6 +1057,7 @@ async function loadMap(id: string, panel = 'main') {
   menu.open(panel);
   menu.setReady(false);
   killMatch();
+  killRace();
   endDuel();
   tools.clear();
   title = true;
@@ -1082,6 +1096,7 @@ async function goSandbox(id: string) {
   title = true;
   // pista: já com a ferramenta de dirigir na mão
   if (id === 'pista') tools.select(TOOLS.findIndex((t) => t.id === 'car'));
+  if (game.map.race) startRace();
   if (here || touchMode) play();
   else showPause(true);
 }
@@ -1232,7 +1247,9 @@ function frame(dt: number) {
     ctl.update(dt);
   }
   if (!match && !duel) tools.update(dt, Math.min(dt, 1 / 30) * game.timeScale);
-  game.update(dt);
+  if (race && started) race.update(dt);
+  // corrida pausada: o mundo congela (senão os adversários seguem sem piloto)
+  if (!race || started) game.update(dt);
   if (tools.busy) game.render.renderer.shadowMap.needsUpdate = true;
   // tremida de câmera
   const r = game.render;

@@ -52,8 +52,12 @@ export class Drive implements DriveHook {
   private hpOf = new WeakMap<Car, number>();
   /** dentro do carro: câmera atrás */
   get driving() { return !!this.car; }
+  /** velocidade máxima fixa (corrida: todos iguais); 0 = a do modelo */
+  top = 0;
+  /** piloto automático: preenche thr/steer/hand a cada quadro (sem câmera nem som de motor) */
+  ai: ((d: Drive, dt: number) => void) | null = null;
 
-  constructor(public g: Game, public ctl: Controls) {}
+  constructor(public g: Game, public ctl: Controls, public bot = false) {}
 
   // ------------------------------------------------------------------ entrar / sair
   enter(car: Car) {
@@ -74,9 +78,11 @@ export class Drive implements DriveHook {
     car.drive = this;
     V.wake(car);
     car.dirty = true;   // refaz a malha sem as rodas (e os pontos de contato sem a parte de baixo)
-    this.ctl.follow = true;
-    this.ctl.yaw = this.heading();
-    this.ctl.pitch = -0.25;
+    if (!this.bot) {
+      this.ctl.follow = true;
+      this.ctl.yaw = this.heading();
+      this.ctl.pitch = -0.25;
+    }
     this.thr = this.steer = 0;
     return true;
   }
@@ -96,8 +102,7 @@ export class Drive implements DriveHook {
     car.drive = undefined;
     car.dirty = true;
     this.car = null;
-    this.ctl.follow = false;
-    this.g.sfx.engine(false);
+    if (!this.bot) { this.ctl.follow = false; this.g.sfx.engine(false); }
   }
 
   /** Tira os voxels da roda do modelo e monta uma malha só dela (gira e esterça). */
@@ -194,6 +199,15 @@ export class Drive implements DriveHook {
   ground(x: number, z: number, y: number) {
     const fx = x - 0.5, fz = z - 0.5, ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz;
     const yy = y + 0.25;
+    // pista: chão liso pronto (enquanto as quatro colunas estão intactas)
+    const G = this.g.gen?.ground;
+    if (G && ix >= 0 && iz >= 0 && ix < SX - 1 && iz < SZ - 1) {
+      const i = ix + SX * iz;
+      if (this.colTop(ix, iz, yy) === G.h[i] && this.colTop(ix + 1, iz, yy) === G.h[i + 1] && this.colTop(ix, iz + 1, yy) === G.h[i + SX] && this.colTop(ix + 1, iz + 1, yy) === G.h[i + SX + 1]) {
+        const f = G.f;
+        return (f[i] * (1 - tx) + f[i + 1] * tx) * (1 - tz) + (f[i + SX] * (1 - tx) + f[i + SX + 1] * tx) * tz;
+      }
+    }
     // a própria coluna é parede alta: não é chão
     const a = this.smoothTop(ix, iz, yy), b = this.smoothTop(ix + 1, iz, yy), c = this.smoothTop(ix, iz + 1, yy), d = this.smoothTop(ix + 1, iz + 1, yy);
     const f = (v: number) => (isFinite(v) ? v : -1e9);
@@ -227,7 +241,7 @@ export class Drive implements DriveHook {
     const k = car.mass * G_CAR / Math.max(2, live.length) / (TRAVEL * 0.42);
     const cdamp = 2 * 0.45 * Math.sqrt(k * car.mass / Math.max(2, live.length));
     const power = 0.45 + 0.55 * Math.max(0, this.hp) / 100;
-    const vmax = (car.m.kind === 'bus' ? 34 : car.m.kind === 'police' ? 64 : 56) * power;
+    const vmax = (this.top || (car.m.kind === 'bus' ? 34 : car.m.kind === 'police' ? 64 : 56)) * power;
     const sp = Math.abs(this.speed);
     let grounded = 0;
     for (const w of live) {
@@ -317,9 +331,15 @@ export class Drive implements DriveHook {
     const g = this.g;
     const dmg = Math.max(0, v - 10) * 1.2;
     this.hp -= dmg;
-    g.render.shake = Math.max(g.render.shake, Math.min(0.9, v * 0.03));
+    const dist = this.bot ? g.render.camera.position.distanceTo(car.pos) : 0;
+    if (dist < 60) g.render.shake = Math.max(g.render.shake, Math.min(0.9, v * 0.03) * (1 - dist / 60));
     if (v > 12) g.fx.sparks(X, Y, Z, Math.min(30, (v - 8) | 0), n.x, n.y, n.z, 10 + v * 0.4, 1);
-    if (v > 16 && this.crashT <= 0) { this.crashT = 0.25; g.sfx.explosion(Math.min(1.2, v / 50), 0); }
+    if (v > 16 && this.crashT <= 0) { this.crashT = 0.25; g.sfx.explosion(Math.min(1.2, v / 50), dist); }
+    // capotando no asfalto a toda: arranca pedaço da pista
+    if (v > 26 && n.y > 0.7 && Math.random() < 0.5) {
+      const w = g.world, x = Math.floor(X), y = Math.floor(Y - 0.5), z = Math.floor(Z);
+      if (w.solid(x, y, z)) { g.world.set(x, y, z, 0); g.fx.dust(X, Y, Z, 0.25, 0.25, 0.27, 4, 1, 2); }
+    }
     // roda perto da pancada: pode soltar
     if (v > 17) for (const w of this.wheels) {
       if (w.lost) continue;
@@ -341,7 +361,7 @@ export class Drive implements DriveHook {
     this.scrapeT = 0.06;
     const g = this.g;
     g.fx.sparks(X, Y, Z, 3 + Math.min(8, vt * 0.3) | 0, 0, 1, 0, 6 + vt * 0.3, 1);
-    if (Math.random() < 0.3) g.sfx.hit(1, Math.min(0.6, vt / 40), 2);
+    if (Math.random() < 0.3) g.sfx.hit(1, Math.min(0.6, vt / 40), this.bot ? g.render.camera.position.distanceTo(this.car!.pos) : 2);
   }
 
   private loseWheel(w: WheelSt) {
@@ -387,8 +407,9 @@ export class Drive implements DriveHook {
     this.updateLoose(dt);
     const car = this.car;
     if (!car) return;
-    if (car.dead) { this.car = null; this.wheels = []; this.ctl.follow = false; this.g.sfx.engine(false); return; }
+    if (car.dead) { this.car = null; this.wheels = []; if (!this.bot) { this.ctl.follow = false; this.g.sfx.engine(false); } return; }
     this.smokeT -= dt; this.skidT -= dt; this.scrapeT -= dt; this.crashT -= dt; this.honkT -= dt;
+    if (this.bot) { this.ai?.(this, dt); this.visuals(car, dt); return; }
     const k = this.ctl.keys, c = this.ctl;
     let thr = ((k.has('KeyW') || k.has('ArrowUp')) ? 1 : 0) - ((k.has('KeyS') || k.has('ArrowDown')) ? 1 : 0) - (c.stick.y || c.padMove.y);
     let st = ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0) - ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0) - (c.stick.x || c.padMove.x);
@@ -399,6 +420,17 @@ export class Drive implements DriveHook {
     // R: desvirar (segurando um instante)
     if (k.has('KeyR')) { this.resetHeld += dt; if (this.resetHeld > 0.35) { this.resetHeld = -1e9; this.reset(); } } else this.resetHeld = 0;
     if (k.has('KeyH') && this.honkT <= 0) { this.honkT = 0.5; this.g.sfx.honk(); }
+    // som do motor
+    const sp = Math.abs(this.speed);
+    const gear = sp / 14, rpm = 20 + (gear - Math.floor(gear)) * 60 + Math.min(3, Math.floor(gear)) * 6 + Math.abs(thr) * 12;
+    this.g.sfx.engine(this.hp > 0 || car.burn <= 0, rpm, Math.abs(thr));
+    this.visuals(car, dt);
+    this.chase(dt);
+  }
+
+  /** rodas, fumaça de pneu e de motor */
+  private visuals(car: Car, dt: number) {
+    const far = this.bot && this.g.render.camera.position.distanceToSquared(car.pos) > 140 * 140;
     // rodas: posição da suspensão, esterço e giro
     for (const w of this.wheels) {
       if (w.lost) continue;
@@ -406,10 +438,8 @@ export class Drive implements DriveHook {
       w.obj.position.set(w.mx * VS - car.com.x, w.my * VS - car.com.y + TRAVEL * 0.6 - w.len, w.mz * VS - car.com.z);
       w.obj.rotation.set(0, w.front ? this.steer * this.steerMax() * (this.fwd > 0 ? 1 : 1) : 0, -w.spin * this.fwd);
     }
-    // som do motor
     const sp = Math.abs(this.speed);
-    const gear = sp / 14, rpm = 20 + (gear - Math.floor(gear)) * 60 + Math.min(3, Math.floor(gear)) * 6 + Math.abs(thr) * 12;
-    this.g.sfx.engine(this.hp > 0 || car.burn <= 0, rpm, Math.abs(thr));
+    if (far) return;
     // derrapagem: fumaça de pneu e chiado
     let slip = 0;
     for (const w of this.wheels) if (w.contact && !w.lost) slip = Math.max(slip, w.slip + (this.hand && !w.front && sp > 6 ? 0.6 : 0));
@@ -420,7 +450,7 @@ export class Drive implements DriveHook {
         w.obj.getWorldPosition(_w);
         this.g.fx.cloud(_w.x, _w.y - w.r * 0.7, _w.z, (Math.random() - .5) * 2, 1 + Math.random(), (Math.random() - .5) * 2, 1.6, 1.6, 0.82, 0.82, 0.84, 0.35, 2.5);
       }
-      if (Math.random() < 0.35) this.g.sfx.hit(4, Math.min(0.5, slip * 0.4), 3);
+      if (!this.bot && Math.random() < 0.35) this.g.sfx.hit(4, Math.min(0.5, slip * 0.4), 3);
     }
     // motor machucado: fumaça (branca, depois preta)
     if (this.hp < 55 && this.smokeT <= 0) {
@@ -429,7 +459,6 @@ export class Drive implements DriveHook {
       const dark = this.hp < 25 ? 0.12 : 0.6;
       this.g.fx.cloud(_w.x, _w.y, _w.z, (Math.random() - .5), 2 + Math.random() * 2, (Math.random() - .5), 1.2, 2.2, dark, dark, dark, 0.45, 3);
     }
-    this.chase(dt);
   }
 
   private updateLoose(dt: number) {

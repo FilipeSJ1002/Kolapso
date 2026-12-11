@@ -43,6 +43,7 @@ const P: Record<string, string> = {
   forest: '<path d="M12 2.5l5 7h-3l4 6H6l4-6H7z"/><path d="M12 15.5v6"/>',
   city: '<path d="M3 21h18M5 21V9h5v12M10 21V3.5h6V21M16 21v-9h3.5v9"/><path d="M12.5 7h1.5M12.5 10.5h1.5M12.5 14h1.5"/>',
   bridge: '<path d="M2 14.5h20M5 14.5V4.5M19 14.5V4.5"/><path d="M5 5.5c3 5 11 5 14 0"/><path d="M8.5 9v5.5M12 10v4.5M15.5 9v5.5"/><path d="M2 19c2 1.2 4 1.2 6 0s4-1.2 6 0 4 1.2 6 0"/>',
+  flag: '<path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/><path d="M9 4v8M13 4v8"/>',
   track: '<rect x="2.5" y="6" width="19" height="12" rx="6"/><rect x="7" y="9.8" width="10" height="4.4" rx="2.2"/>',
   giant: '<circle cx="12" cy="4.8" r="2.3"/><path d="M12 8v7.5M7 10.5l5-1.8 5 1.8M9.3 21.5l2.7-6 2.7 6"/>',
   london: '<path d="M3 21h18M9.5 21V9.5h5V21"/><path d="M9 9.5l3-6.5 3 6.5"/><circle cx="12" cy="13" r="1.6"/><path d="M12 12.2v.8h.6"/><path d="M9.5 17h5"/>',
