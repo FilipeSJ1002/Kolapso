@@ -25,6 +25,7 @@ import { CityWatch } from './city';
 import { SEA_U, clearRipples, addRipple } from './waves';
 import { U } from './render';
 import { Rewind } from './rewind';
+import { TrackSkin } from './trackskin';
 
 const _c = new Float32Array(3);
 
@@ -201,6 +202,9 @@ export class Game {
     this.boats.setup(res.boats);
     this.bridge.setup(res.bridge);
     this.city.setup(res.city);
+    // pista: asfalto liso por cima dos blocos
+    this.skin?.dispose(); this.skin = res.ground ? new TrackSkin(this, res.ground.h) : null;
+    this.render.onChunk = this.skin ? (c) => this.skin?.chunk(c) : null;
     this.rewind.afterBuild();
     if (this.lookOf !== this.map.id) {
       this.lookOf = this.map.id;
@@ -247,7 +251,9 @@ export class Game {
     return n;
   }
 
+  skin: TrackSkin | null = null;
   update(dt: number) {
+    this.skin?.update();
     this.toppleFail.clear();
     const sdt = Math.min(dt, 1 / 30) * this.timeScale;
     this.impactCool -= dt;

@@ -9,6 +9,7 @@ import type { Game } from './game';
 import type { Controls } from './controls';
 import type { Car } from './vehicles';
 import type { VKind } from './vehmodel';
+import { ENGINES, engineOf, tune, type MotorState } from './engine_audio';
 
 interface Racer {
   name: string; d: Drive; car: Car; me: boolean;
@@ -16,6 +17,7 @@ interface Racer {
   lane: number; laneT: number; skill: number; aggro: number;
   stuckT: number; flipT: number; done: number; out: boolean;
   /** entrou quente na curva (erro de piloto) */ hot: number; inTurn: boolean; chkS: number;
+  /** sem roda: vai mancando pela faixa de dentro até abandonar; destroço sai de guincho */ limp: number; towT: number;
 }
 
 const NAMES = ['Bento', 'Rocha', 'Vidal', 'Tavares', 'Quina', 'Moreno', 'Lobo', 'Farias', 'Sena', 'Prado', 'Brito', 'Neves', 'Duarte', 'Paiva'];
@@ -63,8 +65,10 @@ export class Race {
       const d = me ? this.me : new Drive(this.g, this.ctl, true);
       d.enter(car);
       d.top = TOP;
+      d.engine = tune(kind === 'sedan' ? ENGINES.stock : engineOf(kind), i + 1);   // cada carro com seu ronco
+      d.box = null;
       d.hp = 100;
-      const r: Racer = { name: me ? 'Você' : names[i % names.length], d, car, me, s, lap: -1, prog: 0, lane: l, laneT: 2 + Math.random() * 3, skill: 0.93 + Math.random() * 0.1, aggro: Math.random(), stuckT: 0, flipT: 0, done: 0, out: false, hot: 0, inTurn: false, chkS: s };
+      const r: Racer = { name: me ? 'Você' : names[i % names.length], d, car, me, s, lap: -1, prog: 0, lane: l, laneT: 2 + Math.random() * 3, skill: 0.93 + Math.random() * 0.1, aggro: Math.random(), stuckT: 0, flipT: 0, done: 0, out: false, hot: 0, inTurn: false, chkS: s, limp: 0, towT: 0 };
       this.place(r, s, l);
       if (!me) d.ai = (dd, dt) => this.pilot(r, dd, dt);
       this.racers.push(r);
@@ -111,14 +115,22 @@ export class Race {
       if (vo < sp + 1) {
         const a = Math.max(-10, Math.min(10, lo - 8)), b = Math.max(-10, Math.min(10, lo + 8));
         const pick = (lo > 0 ? [a, b] : [b, a]).find((l) => Math.abs(l - lo) > 5 && free(l));
-        if (pick !== undefined) { r.lane = pick; r.laneT = 2 + Math.random() * 2; }
+        if (pick !== undefined && !r.limp) { r.lane = pick; r.laneT = 2 + Math.random() * 2; }
         // sem espaço: cola atrás (os mais agressivos às vezes dão um toque)
         else if (ds < 14) tgt = Math.min(tgt, vo + (r.aggro > 0.7 ? 3 : -2));
       }
     }
+    // perdeu roda: sai da linha de corrida pela faixa de dentro, devagar, e abandona
+    if (!r.limp && d.wheels.some((w) => w.lost)) r.limp = 0.001;
+    if (r.limp) {
+      r.limp += dt;
+      r.lane = -TRACK.HW - 3;
+      tgt = Math.min(tgt, 14);
+      if (r.limp > 7 || Math.abs(sp) < 1 && r.limp > 2) { r.out = true; d.thr = 0; d.hand = true; return; }
+    }
     // troca de faixa de vez em quando (ultrapassagem, linha por fora na curva)
     r.laneT -= dt;
-    if (r.laneT <= 0) { r.laneT = 3 + Math.random() * 4; const nl = Math.max(-10, Math.min(10, r.lane + (Math.random() - 0.5) * 10)); if (free(nl)) r.lane = nl; }
+    if (r.laneT <= 0 && !r.limp) { r.laneT = 3 + Math.random() * 4; const nl = Math.max(-10, Math.min(10, r.lane + (Math.random() - 0.5) * 10)); if (free(nl)) r.lane = nl; }
     // curva chegando: desce para a velocidade da curva (inclinação ajuda)
     const look = 10 + Math.max(0, sp) * 0.5;
     trackPoint(s + Math.max(sp, 10) * 1.7, 0, _q);
@@ -153,6 +165,7 @@ export class Race {
     if (r.flipT > 3 || stuck) {
       if (d.hp < 12 || d.wheels.filter((w) => w.lost).length >= 2 || car.burn > 0) { r.out = true; return; }
       this.place(r, s - 6, Math.max(-8, Math.min(8, lnow)));
+      r.chkS = s - 6;
       r.flipT = r.stuckT = 0;
       this.g.fx.poof(car.pos.x, car.pos.y, car.pos.z);
     }
@@ -171,6 +184,11 @@ export class Race {
     for (const r of this.racers) {
       if (r.d !== this.me) r.d.update(dt);
       if (r.car.dead && !r.out) r.out = true;
+      // guincho: o destroço some da pista um tempo depois (o que está pegando fogo queima antes)
+      if (r.out && !r.car.dead && !r.me) {
+        r.towT += dt;
+        if (r.towT > (r.car.burn > 0 ? 16 : 8)) { const c = r.car.pos; this.g.fx.poof(c.x, c.y, c.z); this.g.vehicles.kill(r.car); }
+      }
       if (r.out || r.car.dead) continue;
       const s = trackParam(r.car.pos.x, r.car.pos.z);
       const a0 = wrap(r.s - START_S), a1 = wrap(s - START_S);
@@ -186,6 +204,23 @@ export class Race {
     if (this.state === 'go' && this.racers.every((r) => r.done || r.out || r.car.dead)) this.finish();
     if (this.state === 'over' && (this.ctl.keys.has('Enter') || this.ctl.keys.has('NumpadEnter'))) { this.ctl.keys.delete('Enter'); this.onAgain?.(); }
     this.hud();
+    this.sounds();
+  }
+
+  /** ronco dos 4 carros mais perto da câmera (volume, lado e Doppler) */
+  private sounds() {
+    const cam = this.g.render.camera, cp = cam.position;
+    _f.set(1, 0, 0).applyQuaternion(cam.quaternion);   // direita da câmera
+    const lv = this.me.car?.vel;
+    const near = this.racers.filter((r) => !r.me && !r.car.dead && !r.out).map((r) => ({ r, d: r.car.pos.distanceTo(cp) })).filter((o) => o.d < 130).sort((a, b) => a.d - b.d).slice(0, 4);
+    this.g.sfx.pack(near.map(({ r, d }): MotorState | null => {
+      _u.subVectors(cp, r.car.pos).divideScalar(Math.max(0.1, d));   // do carro para quem ouve
+      let vr = r.car.vel.dot(_u);
+      if (lv) vr -= lv.dot(_u);
+      if (!r.d.box) return null;
+      const dop = Math.max(0.8, Math.min(1.25, 450 / (450 - vr)));   // som a ~450 u/s, um pouco exagerado
+      return r.d.motorState(1 / (1 + (d / 18) ** 1.25), Math.max(-1, Math.min(1, -_u.dot(_f) * 1.2)), dop, d);
+    }).filter((m): m is MotorState => !!m));
   }
 
   private lapUp(r: Racer) {
@@ -243,11 +278,12 @@ export class Race {
 
   dispose() {
     for (const r of this.racers) {
-      if (r.d === this.me) { this.me.exit(); this.me.top = 0; }
+      if (r.d === this.me) { this.me.exit(); this.me.top = 0; this.me.engine = null; }
       else r.d.clear();
       if (!r.car.dead) this.g.vehicles.kill(r.car);
     }
     this.racers = [];
+    this.g.sfx.pack([]);
     this.el.hidden = true;
     this.el.innerHTML = '';
   }

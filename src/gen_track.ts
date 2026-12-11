@@ -76,6 +76,14 @@ export function trackPoint(s: number, l: number, out: number[] = [0, 0, 0, 0]) {
   return C(-BX, BZ, Math.PI - (s - S7) / TRACK.RC, -1);
 }
 
+/** altura do asfalto liso (contínua, inclinada nas curvas) em (x,z); NaN fora do asfalto */
+export function surfH(x: number, z: number) {
+  const s = trackS(x, z), { HW, GY, BANK } = TRACK;
+  if (s < -HW - 0.5 || s > HW + 3) return NaN;
+  const tk = turnK(x, z);
+  return GY + 1 + BANK * tk * Math.max(0, Math.min(1, (s + HW) / (2 * HW)));
+}
+
 /** largada: na reta de baixo, em frente à arquibancada */
 export const START_S = BX + 10;
 
@@ -106,11 +114,10 @@ function buildTrack(w: World, seed: number, race: boolean): GenResult {
   for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
     const s = trackS(x, z), tk = turnK(x, z);
     let h = GY;
-    // curva inclinada: sobe de dentro para fora (só no asfalto; o apron fica plano)
-    if (tk > 0) {
-      if (s >= -HW && s <= HW) h += Math.round(((s + HW) / (2 * HW)) * BANK * tk);
-      else if (s > HW) h += Math.round(BANK * tk);
-    }
+    // curva inclinada: o asfalto liso (surfH) fica por cima; os blocos ficam logo abaixo dele
+    const sh = surfH(x + 0.5, z + 0.5);
+    if (!isNaN(sh)) h = Math.floor(sh) - 1;
+    else if (s > HW && tk > 0) h += Math.round(BANK * tk);
     if (s < -HW - 6) h += ramp(x, z);
     H[I(x, z)] = h;
   }
@@ -228,26 +235,12 @@ function buildTrack(w: World, seed: number, race: boolean): GenResult {
     vehicles.push({ kind: 'sedan', x: Math.round(p[0]), z: Math.round(p[1]), y: GY + 1, yaw: 0, paint: 0xe2672a });
     vehicles.push({ kind: 'hatch', x: Math.round(q[0]), z: Math.round(q[1]), y: GY + 1, yaw: 0, paint: 0x1f5fbf });
   }
-  // chão liso para as rodas: o relevo em degraus de 1 m vira rampa contínua (borrão largo, separável)
-  const gh = new Int16Array(SX * SZ), gf = new Float32Array(SX * SZ), tmp = new Float32Array(SX * SZ);
-  for (let i = 0; i < SX * SZ; i++) { gh[i] = H[i] + 1; gf[i] = H[i] + 1; }
-  const RB = 4;
-  for (let pass = 0; pass < 2; pass++) {
-    for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
-      let a = 0, n = 0;
-      for (let d = -RB; d <= RB; d++) { const xx = x + d; if (xx < 0 || xx >= SX) continue; a += gf[xx + SX * z]; n++; }
-      tmp[x + SX * z] = a / n;
-    }
-    for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
-      let a = 0, n = 0;
-      for (let d = -RB; d <= RB; d++) { const zz = z + d; if (zz < 0 || zz >= SZ) continue; a += tmp[x + SX * zz]; n++; }
-      gf[x + SX * z] = a / n;
-    }
-  }
-  // fora do asfalto e nas rampas do pátio vale o chão de verdade (borda de rampa tem que ser borda)
+  // chão liso para as rodas: o mesmo asfalto liso que aparece na tela
+  const gh = new Int16Array(SX * SZ), gf = new Float32Array(SX * SZ);
   for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
-    const s = trackS(x, z);
-    if (s < -HW - 7 || s > HW + 1) gf[x + SX * z] = gh[x + SX * z];
+    const i = x + SX * z, sh = surfH(x + 0.5, z + 0.5);
+    gh[i] = H[i] + 1;
+    gf[i] = isNaN(sh) ? H[i] + 1 : sh;
   }
   const st = trackPoint(START_S - 30, 0);
   return k.result([st[0], GY + 9, st[1] - 4], { center: [128, GY + 4, 128], vehicles, ground: { h: gh, f: gf } });

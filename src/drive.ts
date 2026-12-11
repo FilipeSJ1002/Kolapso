@@ -10,6 +10,7 @@ import { meshVehicle, makeVehMaterial } from './vmesh';
 import type { Car, DriveHook } from './vehicles';
 import type { Game } from './game';
 import type { Controls } from './controls';
+import { Gearbox, engineOf, type MotorState, type EngineProf } from './engine_audio';
 
 /** gravidade do carro dirigido (a do mundo é exagerada para os cacos; carro precisa de peso de carro) */
 const G_CAR = 27;
@@ -56,6 +57,11 @@ export class Drive implements DriveHook {
   top = 0;
   /** piloto automático: preenche thr/steer/hand a cada quadro (sem câmera nem som de motor) */
   ai: ((d: Drive, dt: number) => void) | null = null;
+  /** câmbio e giro do motor (som) */
+  box: Gearbox | null = null;
+  /** motor próprio (corrida); null = o do modelo */
+  engine: EngineProf | null = null;
+  private vtop = 56;
 
   constructor(public g: Game, public ctl: Controls, public bot = false) {}
 
@@ -102,7 +108,7 @@ export class Drive implements DriveHook {
     car.drive = undefined;
     car.dirty = true;
     this.car = null;
-    if (!this.bot) { this.ctl.follow = false; this.g.sfx.engine(false); }
+    if (!this.bot) { this.ctl.follow = false; this.g.sfx.motor(null); }
   }
 
   /** Tira os voxels da roda do modelo e monta uma malha só dela (gira e esterça). */
@@ -241,7 +247,8 @@ export class Drive implements DriveHook {
     const k = car.mass * G_CAR / Math.max(2, live.length) / (TRAVEL * 0.42);
     const cdamp = 2 * 0.45 * Math.sqrt(k * car.mass / Math.max(2, live.length));
     const power = 0.45 + 0.55 * Math.max(0, this.hp) / 100;
-    const vmax = (this.top || (car.m.kind === 'bus' ? 34 : car.m.kind === 'police' ? 64 : 56)) * power;
+    this.vtop = this.top || (car.m.kind === 'bus' ? 34 : car.m.kind === 'police' ? 64 : 56);
+    const vmax = this.vtop * power;
     const sp = Math.abs(this.speed);
     let grounded = 0;
     for (const w of live) {
@@ -407,9 +414,9 @@ export class Drive implements DriveHook {
     this.updateLoose(dt);
     const car = this.car;
     if (!car) return;
-    if (car.dead) { this.car = null; this.wheels = []; if (!this.bot) { this.ctl.follow = false; this.g.sfx.engine(false); } return; }
+    if (car.dead) { this.car = null; this.wheels = []; if (!this.bot) { this.ctl.follow = false; this.g.sfx.motor(null); } return; }
     this.smokeT -= dt; this.skidT -= dt; this.scrapeT -= dt; this.crashT -= dt; this.honkT -= dt;
-    if (this.bot) { this.ai?.(this, dt); this.visuals(car, dt); return; }
+    if (this.bot) { this.ai?.(this, dt); this.gearbox(car, dt); this.visuals(car, dt); return; }
     const k = this.ctl.keys, c = this.ctl;
     let thr = ((k.has('KeyW') || k.has('ArrowUp')) ? 1 : 0) - ((k.has('KeyS') || k.has('ArrowDown')) ? 1 : 0) - (c.stick.y || c.padMove.y);
     let st = ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0) - ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0) - (c.stick.x || c.padMove.x);
@@ -421,11 +428,26 @@ export class Drive implements DriveHook {
     if (k.has('KeyR')) { this.resetHeld += dt; if (this.resetHeld > 0.35) { this.resetHeld = -1e9; this.reset(); } } else this.resetHeld = 0;
     if (k.has('KeyH') && this.honkT <= 0) { this.honkT = 0.5; this.g.sfx.honk(); }
     // som do motor
-    const sp = Math.abs(this.speed);
-    const gear = sp / 14, rpm = 20 + (gear - Math.floor(gear)) * 60 + Math.min(3, Math.floor(gear)) * 6 + Math.abs(thr) * 12;
-    this.g.sfx.engine(this.hp > 0 || car.burn <= 0, rpm, Math.abs(thr));
+    this.gearbox(car, dt);
+    this.g.sfx.motor(this.hp > 0 || car.burn <= 0 ? this.motorState(1, 0, 1, 0) : null);
     this.visuals(car, dt);
     this.chase(dt);
+  }
+
+  /** giro e marcha: o câmbio acompanha a velocidade das rodas */
+  private gearbox(car: Car, dt: number) {
+    const prof = this.engine ?? engineOf(car.m.kind);
+    if (!this.box || this.box.prof !== prof) this.box = new Gearbox(prof);
+    let slip = 0, on = 0;
+    for (const w of this.wheels) if (!w.lost && w.contact) { on++; slip = Math.max(slip, w.slip); }
+    const moving = Math.abs(this.speed) > 1.5;
+    const eff = moving ? this.thr * Math.sign(this.speed) : Math.abs(this.thr);
+    this.box.update(dt, this.speed, this.vtop, eff, slip, on === 0);
+  }
+  /** estado do motor para o som (volume, lado, Doppler, distância de quem ouve) */
+  motorState(gain: number, pan: number, dop: number, dist: number): MotorState {
+    const b = this.box!;
+    return { prof: b.prof, rpm: b.rpm, load: b.load, gain, pan, dop, dist, pop: b.pop, lift: b.lift };
   }
 
   /** rodas, fumaça de pneu e de motor */

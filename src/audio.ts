@@ -1,4 +1,5 @@
 // Sons sintetizados na hora (sem arquivos): pancadas, explosões, chuvinha de cacos, ambiente.
+import { EngineVoice, type MotorState } from './engine_audio';
 import { S_DIRT, S_STONE, S_WOOD, S_GLASS, S_LEAF, S_METAL, S_SAND, S_WATER } from './materials';
 
 const CLASS_F = [520, 1900, 760, 4200, 2800, 1300, 1400, 900];
@@ -389,6 +390,36 @@ export class Sfx {
     e.lfo.frequency.setTargetAtTime(fq * 0.5, t, 0.08);
     e.f.frequency.setTargetAtTime(280 + rpm * 16 + load * 500, t, 0.1);
     e.g.gain.setTargetAtTime(this.muted ? 0.0001 : 0.07 + load * 0.07, t, 0.1);
+  }
+
+  /** Motor do carro do jogador: voz completa (perfil do modelo, giro/marcha do câmbio). null desliga. */
+  private motorV: EngineVoice | null = null;
+  motor(st: MotorState | null) {
+    if (!this.ctx) return;
+    if (st && !this.motorV && this.ok()) { const o = this.out(0.08); this.motorV = new EngineVoice(this.ctx, o, this.noise); }
+    if (!st) { if (this.motorV) { this.motorV.stop(); this.motorV = null; } return; }
+    this.motorV?.update(st, this.muted);
+  }
+
+  /** Motores dos outros carros (corrida): até 4 vozes, cada uma com o motor do seu modelo,
+   *  volume e abafado pela distância, lado (estéreo) e efeito Doppler. Lista vazia desliga. */
+  private packV: EngineVoice[] = [];
+  pack(list: MotorState[]) {
+    if (!this.ctx) return;
+    if (list.length && !this.packV.length && this.ok()) {
+      for (let i = 0; i < 4; i++) this.packV.push(new EngineVoice(this.ctx, this.out(0.18), this.noise));
+    }
+    if (!list.length) {
+      if (this.packV.length) { const vs = this.packV; this.packV = []; for (const v of vs) v.stop(); }
+      return;
+    }
+    // cada voz fica com o mesmo carro enquanto ele estiver perto (não troca de motor no meio do som)
+    const free = this.packV.filter((v) => !list.some((e) => e.prof === v.prof));
+    for (const e of list) {
+      const v = this.packV.find((v) => v.prof === e.prof) ?? free.shift();
+      v?.update(e, this.muted);
+    }
+    for (const v of free) v.update(null, this.muted);   // as que sobraram (as usadas saíram de free no shift)
   }
 
   /** Bi-biii! */

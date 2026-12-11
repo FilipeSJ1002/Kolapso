@@ -798,7 +798,10 @@ export class Render {
   }
 
   // ---------- Chunks ----------
+  /** avisado a cada chunk refeito (o asfalto liso da pista acompanha os buracos) */
+  onChunk: ((c: number) => void) | null = null;
   rebuildChunk(world: World, c: number) {
+    this.onChunk?.(c);
     const cx = c % CX, cz = ((c / CX) | 0) % CZ, cy = (c / (CX * CZ)) | 0;
     const P = CS + 2;
     const x0 = cx * CS - 1, y0 = cy * CS - 1, z0 = cz * CS - 1;
