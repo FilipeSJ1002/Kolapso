@@ -62,10 +62,9 @@ export class CityLife {
       this.scareT = 0.35;
       for (const h of heroes) if (h.alive) g.critters.scare(h.pos.x, h.pos.y, h.pos.z, 30 + 10 * h.sc, 3);
     }
-    // estrago → sirenes
+    // estrago acumulado (chama o helicóptero); sem sirene: o som cansava
     const d = g.stats.destroyed - this.lastDestroyed; this.lastDestroyed = g.stats.destroyed;
     this.heat = Math.min(1, this.heat * Math.exp(-dt / 40) + d / 6000);
-    g.sfx.siren(this.heat > 0.08 ? Math.min(1, this.heat * 1.6) : 0);
     // helicóptero de reportagem chega quando a briga esquenta
     this.heliT -= dt;
     if (!this.heli && this.heliT <= 0 && this.heat > 0.05) this.spawnHeli(heroes);
